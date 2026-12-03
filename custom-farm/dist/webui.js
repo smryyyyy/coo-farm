@@ -46,7 +46,7 @@ async function farmManageCall(method, args = []) {
   return data;
 }
 
-/** 游戏配置顶部的环境自检 + Electron/WPF 切选单。 */
+/** 游戏配置顶部的环境自检 + Electron 切选单。 */
 function injectFarmEnvCheck() {
   try {
     if (!isFarmConfigRoute()) return;
@@ -60,7 +60,7 @@ function injectFarmEnvCheck() {
 
     const desc = document.createElement('div');
     desc.className = 'tsecdesc';
-    desc.textContent = '检查图层运行时是否齐全。Coopanion 不提供独立的 electron.exe；没有备用 Electron 时会用 WPF 图层，不会为了安装扩展再下载 Electron。';
+    desc.textContent = '检查桌面图层的 Electron 运行时是否就绪。没有现成的运行时时，扩展会自己在后台下载对应平台的 Electron（约 100MB，默认走国内镜像），下载进度就显示在下面那一行；下完自动启动图层。也可以在这里指定一个已有的 Electron 可执行文件。';
 
     const row = document.createElement('div');
     row.className = 'trow';
@@ -75,7 +75,7 @@ function injectFarmEnvCheck() {
 
     const select = document.createElement('select');
     select.className = 'field';
-    for (const [value, text] of [['auto', '自动（有备用 Electron 就用，否则 WPF/WebView2）'], ['electron', '备用 Electron（需要 electron.exe）'], ['wpf', 'WPF/WebView2（不需要 Electron）']]) {
+    for (const [value, text] of [['auto', '自动（用已装好的 Electron；没有就后台下载运行时）'], ['electron', '备用 Electron（指定一个 Electron 可执行文件）']]) {
       const opt = document.createElement('option');
       opt.value = value;
       opt.textContent = text;

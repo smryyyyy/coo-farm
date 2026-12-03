@@ -99,7 +99,7 @@ function clearObject(obj) {
   for (const k of Object.keys(obj)) delete obj[k];
 }
 
-/** 只接受 PNG：overlay.ps1 的 Get-ImageFile/Get-Sprite 只拼 `.png`。 */
+/** 只接受 PNG：图层渲染器（Electron）只认 `.png`。 */
 function pngInfo(file) {
   let size = 0;
   try { size = statSync(file).size; } catch { return null; }

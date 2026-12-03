@@ -79,9 +79,8 @@ export const farmDefinition = {
     if (kind === 'farm-engines') {
       const zh = String(language).toLowerCase().startsWith('zh');
       return [
-        { value: 'auto', label: zh ? '自动（有备用 Electron 就用，否则 WPF/WebView2）' : 'Auto (fallback Electron, else WPF/WebView2)' },
+        { value: 'auto', label: zh ? '自动（找备用 Electron，或用托管 runtime）' : 'Auto (find fallback Electron, or hosted runtime)' },
         { value: 'electron', label: zh ? '备用 Electron（需要 electron.exe）' : 'Fallback Electron (needs electron.exe)' },
-        { value: 'wpf', label: zh ? 'WPF/WebView2（不需要 Electron）' : 'WPF/WebView2 (no Electron)' },
       ];
     }
     if (kind === 'farm-modes') {
@@ -156,8 +155,8 @@ export const farmDefinition = {
       {
         type: 'cfarm.env',
         description: {
-          zh: '第一次启用时环境自检发现 Electron/WPF 运行时缺失；正文说明缺什么、怎么在「游戏配置 → 环境自检」里修复，让桌宠转告主人。',
-          en: 'The first-start environment check found a missing Electron/WPF runtime; the text says what is missing and how to fix it in Game Config → Environment check, so the pet can tell its owner.',
+          zh: '第一次启用时环境自检发现 Electron 运行时缺失；正文说明缺什么、怎么在「游戏配置 → 环境自检」里修复，让桌宠转告主人。',
+          en: 'The first-start environment check found a missing Electron runtime; the text says what is missing and how to fix it in Game Config → Environment check, so the pet can tell its owner.',
         },
         trigger: 'debounce',
       },

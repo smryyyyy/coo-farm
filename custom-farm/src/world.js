@@ -16,8 +16,10 @@
  * 「新的一天」要 dailyEvent=true 才推，绝不因刷新本身唤醒模型。
  */
 import { spawn } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { appendFileSync, copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { mkdir, copyFile, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -73,6 +75,104 @@ import {
   waterTargets,
   weedTypeOf,
 } from './farm.js';
+
+/** Electron 图层冷启动宽限期：Electron 就绪前 pid 文件还没落盘，这段时间内不重复拉起图层。 */
+const ELECTRON_LAUNCH_GRACE_MS = 15000;
+
+/** Electron 运行时下载失败后的冷却期：期间不重试，避免每秒重下一次约 100MB。 */
+const ELECTRON_INSTALL_RETRY_MS = 10 * 60 * 1000;
+
+/**
+ * 下载停滞多久算卡住：这段时间里缓存文件一点没长 → 判定下载死了，结束它走冷却期重试。
+ * 用「进度没动」而不是「总时长」，这样慢但正常的下载不会被误杀。
+ */
+const ELECTRON_DOWNLOAD_STALL_MS = 5 * 60 * 1000;
+
+/** 异步执行外部命令（枚举图层进程用），避免 stop() 路径上同步阻塞事件循环。 */
+const execFileAsync = promisify(execFile);
+
+/**
+ * 一个目录是不是 electron 的 npm 包目录。
+ * 认准 package.json 里 name 是 electron、且有 install.js —— 不然会把别的东西当成 electron 包。
+ */
+export function isElectronPkgDir(dir) {
+  try {
+    if (!existsSync(join(dir, 'package.json'))) return false;
+    const meta = JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'));
+    if (!meta || meta.name !== 'electron') return false;
+    return existsSync(join(dir, 'install.js'));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 从 fromDir 的父级开始逐级上溯，找 electron 包目录。
+ *
+ * npm 市场安装走的是 pnpm isolated 布局：扩展包在
+ *   .pnpm/<pkg>/node_modules/<scope>/<pkg>      ← 扩展自己（包内 node_modules 是空的）
+ * 它的依赖 electron 却在**上一层**
+ *   .pnpm/<pkg>/node_modules/electron
+ * 只看包内 node_modules 会全部落空 → 发布后图层永远起不来，连自动下载都触发不了。
+ * 每级同时看 <level>/node_modules/electron 与 <level>/electron，覆盖带 scope 与不带 scope 两种包名。
+ *
+ * 只上溯两层就够：pnpm isolated 的依赖在 .pnpm/<pkg>/node_modules/electron（带 scope 的包要上溯 2 层），
+ * hoisted 布局的依赖在 workspace 根 node_modules/electron（同样 2 层内）。
+ * 再往上就可能摸到用户自己 home 下的 node_modules/electron —— 扩展会往那儿跑 install.js 下 100MB，
+ * 等于替用户改别人的目录，不能越界。
+ */
+export function findElectronPkgDir(fromDir, maxUp = 2) {
+  let level = resolve(String(fromDir || ''));
+  for (let i = 0; i < maxUp; i += 1) {
+    const parent = dirname(level);
+    if (!parent || parent === level) break;
+    level = parent;
+    for (const dir of [join(level, 'node_modules', 'electron'), join(level, 'electron')]) {
+      if (isElectronPkgDir(dir)) return dir;
+    }
+  }
+  return null;
+}
+
+/**
+ * electron 包目录里的可执行文件：mac 是 .app 形态，Windows 是 electron.exe，Linux 是 electron。
+ */
+export function electronExeIn(pkgDir) {
+  const dir = String(pkgDir || '');
+  if (process.platform === 'darwin') return join(dir, 'dist', 'Electron.app', 'Contents', 'MacOS', 'Electron');
+  return join(dir, 'dist', process.platform === 'win32' ? 'electron.exe' : 'electron');
+}
+
+/**
+ * Electron 可执行文件是不是真的能用 —— 不只是「文件在不在」。
+ *
+ * 踩坑（2026-12-03 本机实跑）：electron 的 install.js 解压 npm 包时，
+ * 主二进制 Contents/MacOS/Electron **先**落盘，framework 里的符号链接
+ * （Electron Framework → Versions/Current/Electron Framework）**最后**才建。
+ * 只查文件是否存在，会在解压中途误判成「运行时已就绪」→ 提前拉起图层 →
+ * dyld 直接报 "Library not loaded: @rpath/Electron Framework.framework/Electron Framework"
+ * → macOS 弹「"Electron" 因为出现问题而无法打开」
+ * （崩溃报告：~/Library/Logs/DiagnosticReports/Electron-*.ips）。
+ *
+ * 所以 mac 的 .app 形态必须连 rpath 目标一起验：符号链接链断了（Versions/Current
+ * 还没建、目标文件还没落盘）一律判不可用。其它形态（Windows 的 electron.exe、
+ * 宿主托管 runtime、主人手动指定的任意路径）只查文件存在。
+ */
+export function electronRuntimeComplete(exePath) {
+  const file = String(exePath || '');
+  if (!file) return false;
+  if (!existsSync(file)) return false;
+  const m = /Electron\.app[\\/]Contents[\\/]MacOS[\\/]/.exec(file);
+  if (!m) return true;   // 不是 mac 的 .app 形态：只看文件存在
+  const appDir = file.slice(0, m.index + 'Electron.app'.length);
+  const framework = join(appDir, 'Contents', 'Frameworks', 'Electron Framework.framework', 'Electron Framework');
+  try {
+    const st = statSync(framework);
+    return st.isFile() && st.size > 0;
+  } catch {
+    return false;   // 符号链接链断了（解压没完）或目标缺失
+  }
+}
 
 const ENV_PROMPT = fileURLToPath(new URL('./ENV_PROMPT.md', import.meta.url));
 /** Electron 图层写出的显示器列表；配置页的「显示器」下拉用它。 */
@@ -362,7 +462,7 @@ function farmConfigGroups(language = 'zh', defaultHomePath = '') {
           'worlds.farm.overlayEngine': {
             type: 'string',
             title: t('图层引擎', 'Overlay engine'),
-            description: t('自动：有备用 Electron 就用，没有就用 WPF；不会额外下载 Electron。', 'Auto uses a fallback Electron if present, otherwise WPF; no extra Electron download.'),
+            description: t('自动：找备用 Electron，找不到就用托管 runtime；不会额外下载 Electron。', 'Auto finds a fallback Electron or uses the hosted runtime; no extra Electron download.'),
             'x-options': 'farm-engines',
             'x-hot': true,
           },
@@ -417,6 +517,14 @@ export class FarmWorld {
   #cmdTimer = null;
   #layerChild = null;
   #layerAt = 0;
+  /** 上一次拉起 Electron 图层的时间（冷启动宽限期用）。 */
+  #electronLaunchAt = 0;
+  /** 图层是否曾经就绪过：崩溃后要立即重启，只有冷启动窗口内才等宽限期。 */
+  #electronEverReady = false;
+  /** Electron 运行时下载状态：idle / running / done / failed。bytes/updatedAt 让主人看得到进度。 */
+  #electronInstall = { state: 'idle', at: 0, message: '', bytes: 0, updatedAt: 0, file: '' };
+  /** 正在跑的下载子进程：卡住时要把它结束掉。 */
+  #electronInstallChild = null;
   #hidden = false;
   /** 上一次 cfarm_status 的真实时间/游戏日：用来说明"这中间过了多久"，免得桌宠把走时当成跳档。 */
   #lastStatusAt = 0;
@@ -479,7 +587,7 @@ export class FarmWorld {
       ...DEFAULTS,
       farmMode: ['independent', 'merge', 'auto'].includes(String(this.cfg?.farmMode ?? 'merge')) ? String(this.cfg?.farmMode ?? 'merge') : 'merge',
       screen: String(this.cfg?.screen ?? ''),
-      overlayEngine: ['auto', 'electron', 'wpf'].includes(String(this.cfg?.overlayEngine ?? 'auto')) ? String(this.cfg?.overlayEngine ?? 'auto') : 'auto',
+      overlayEngine: ['auto', 'electron'].includes(String(this.cfg?.overlayEngine ?? 'auto')) ? String(this.cfg?.overlayEngine ?? 'auto') : 'auto',
       electronPath: String(this.cfg?.electronPath ?? ''),
       throttle: ['off', 'auto', 'on'].includes(String(this.cfg?.throttle ?? 'off')) ? String(this.cfg?.throttle ?? 'off') : 'off',
       maxPlants: this.#num('maxPlants', 1, 64),
@@ -545,7 +653,8 @@ export class FarmWorld {
   #copyBundleHome(target) {
     const source = bundleHome(this.packageDir);
     if (!source || resolve(source) === resolve(target)) return;
-    for (const name of ['overlay', 'overlay-electron', 'assets']) {
+    // 只拷 overlay-electron / assets；overlay 代码目录已删（状态目录 overlay/runtime 运行时自建）
+    for (const name of ['overlay-electron', 'assets']) {
       const src = join(source, name);
       const dst = join(target, name);
       if (!existsSync(src)) continue;
@@ -2212,7 +2321,7 @@ export class FarmWorld {
     }
     if (method === 'setEngine') {
       const mode = String(args?.[0] ?? 'auto');
-      if (!['auto', 'electron', 'wpf'].includes(mode)) throw new Error('不认识的图层引擎：' + mode);
+      if (!['auto', 'electron'].includes(mode)) throw new Error('不认识的图层引擎：' + mode);
       this.persistConfig?.({ overlayEngine: mode });
       try { this.cfg.overlayEngine = mode; } catch { /* cfg 可能是只读代理 */ }
       await this.#stopLayers('图层引擎变更');
@@ -3165,59 +3274,46 @@ export class FarmWorld {
     else this.#ensureLayers('显示农场');
   }
 
-  #stopLayers(reason, home = null) {
-    if (!this.manageLayers) { return Promise.resolve(); }
+  async #stopLayers(reason, home = null) {
+    if (!this.manageLayers) { return; }
+    const killed = [];
     try {
-      for (const name of ['electron.pid', 'webview-bg.pid', 'webview-top.pid', 'webview.pid']) {
+      for (const name of ['electron.pid']) {
         const pidFile = join(this.dataDir, 'farm', name);
         if (!existsSync(pidFile)) continue;
         const pid = Number(readFileSync(pidFile, 'utf8').trim());
-        if (pid > 0) { try { process.kill(pid); } catch { } }
+        if (pid > 0) { try { process.kill(pid); killed.push(pid); } catch { } }
         try { unlinkSync(pidFile); } catch { }
       }
     } catch { }
-    if (process.platform !== 'win32') {
-      try {
-        const pidFile = join(this.dataDir, 'farm', 'electron.pid');
-        if (existsSync(pidFile)) {
-          const pid = Number(readFileSync(pidFile, 'utf8').trim());
-          if (pid > 0) { try { process.kill(pid); } catch { } }
-          try { unlinkSync(pidFile); } catch { }
-        }
-      } catch { }
-      return Promise.resolve();
-    }
-    return new Promise((resolve) => {
-      let done = false;
-      const finish = () => { if (!done) { done = true; resolve(); } };
-      try {
-        const paths = home ? makePaths(home) : this.#homePath();
-        const script = join(paths.overlayDir, 'restart-layers.ps1');
-        if (!existsSync(script)) { finish(); return; }
-        const child = spawn('powershell.exe',
-          ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', script, '-Stop', '-Quiet'],
-          { stdio: 'ignore', windowsHide: true });
-        child.on('exit', finish);
-        child.on('error', finish);
-        child.unref();
-        this.#host?.log?.info?.('自定义农场：正在停止桌面图层' + (reason ? '（' + reason + '）' : ''));
-      } catch (err) {
-        this.#host?.log?.warn?.('自定义农场：停止桌面图层失败', { err: msg(err) });
-        finish();
-        return;
+    // 历史残留：重复拉起产生的其它图层实例没有各自的 pid 记录（pid 文件被后来的实例覆写），
+    // 只按 pid 文件停会漏掉它们、窗口留在桌面上。按命令行带本扩展图层 main.js 的特征一并停掉。
+    try {
+      const paths = home ? makePaths(home) : this.#homePath();
+      for (const pid of await this.#overlayPids(paths)) {
+        if (killed.includes(pid)) continue;
+        try { process.kill(pid); killed.push(pid); } catch { }
       }
-      // 最多等 5 秒，App 关机能尽快走完（不要 unref：否则事件循环空了会留下没 resolve 的 await）
-      setTimeout(finish, 5000);
-    });
+    } catch { }
+    this.#host?.log?.info?.('自定义农场：正在停止桌面图层' + (reason ? '（' + reason + '）' : ''));
+    // 等进程真正退出：mac 上 SIGTERM 需要时间，不等的话旧窗口会残留，
+    // 新实例会被 Electron 的 single instance lock 挡掉。
+    const deadline = Date.now() + 2000;
+    while (killed.length && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 100));
+      for (let i = killed.length - 1; i >= 0; i -= 1) {
+        try { process.kill(killed[i], 0); } catch { killed.splice(i, 1); }
+      }
+    }
   }
 
   /**
-   * 确保两块桌面图层在跑：交给 overlay\restart-layers.ps1（单守护 + 自愈 + 幂等）。
+   * 确保桌面图层在跑：拉起 Electron 图层（idempotent，pid 活着就不重复起）。
    * 只 -Ensure，绝不杀健康的图层 —— 以前"巡检发现不在 → 杀掉重启"正是背景层消失的原因。
    */
   #engine() {
     const v = String(this.cfg?.overlayEngine ?? 'auto');
-    return ['auto', 'electron', 'wpf'].includes(v) ? v : 'auto';
+    return ['auto', 'electron'].includes(v) ? v : 'auto';
   }
 
   /** 找可用的 Electron 可执行文件：配置路径 → 安装目录 → 扩展包 → 开发目录 →（mac）托管 runtime。 */
@@ -3226,41 +3322,60 @@ export class FarmWorld {
     const rows = [];
     const add = (label, file) => {
       if (!file || rows.some((r) => r.path === file)) return;
-      rows.push({ label, path: file, ok: existsSync(file) });
+      // 只查「文件在不在」不够：electron 解压中途主二进制已就位、framework 里的符号链接
+      // 还没建，那样拉起图层会撞上 dyld 的 "Library not loaded"（见 electronRuntimeComplete）。
+      rows.push({ label, path: file, ok: electronRuntimeComplete(file) });
     };
     if (configured) add('配置的 Electron', configured);
-    if (process.platform === 'darwin') {
-      // mac 上可执行文件形态是 Electron.app/Contents/MacOS/Electron
-      const macExe = (dir) => join(dir, 'node_modules', 'electron', 'dist', 'Electron.app', 'Contents', 'MacOS', 'Electron');
-      add('安装目录 Electron', macExe(paths.electronDir));
-      add('安装目录 node_modules', macExe(paths.home));
-      add('扩展包 Electron', macExe(EXTENSION_DIR));
-      add('开发目录 Electron', macExe(join(EXTENSION_DIR, 'overlay-electron')));
-      // 托管 runtime：桌宠 World 已下载的 Electron，零下载复用。
-      // runtimes 在 Coopanion home 根下（与 companion 平级）；从 farm home 逐级上溯找它，
-      // 不写死层级，兼容数据目录布局变化。
-      let cursor = paths.home;
-      for (let i = 0; i < 8; i += 1) {
-        const runtimeRoot = join(cursor, 'runtimes', 'electron');
-        if (existsSync(runtimeRoot)) {
-          try {
-            for (const ver of readdirSync(runtimeRoot)) {
-              const exe = join(runtimeRoot, ver, 'Electron.app', 'Contents', 'MacOS', 'Electron');
+
+    // 主人显式指定了 electron 包目录（cfg.electronPkgDir）→ 就只看那个包，不再去别处自动发现。
+    // 既符合「electron 装在这里」的意图，也让测试能隔离机器上真实安装的 electron。
+    const pinned = String(this.cfg?.electronPkgDir ?? '').trim();
+    if (pinned) {
+      add('指定包目录的 Electron', electronExeIn(pinned));
+      return rows;
+    }
+    const isMac = process.platform === 'darwin';
+    // 托管 runtime 优先：桌宠已下载的 Electron，零下载复用（版本与桌宠一致）。
+    // runtimes 在 Coopanion home 根下（与 companion 平级）；从 farm home 逐级上溯找它，
+    // 不写死层级，兼容数据目录布局变化。
+    let cursor = paths.home;
+    for (let i = 0; i < 8; i += 1) {
+      const runtimeRoot = join(cursor, 'runtimes', 'electron');
+      if (existsSync(runtimeRoot)) {
+        try {
+          for (const ver of readdirSync(runtimeRoot)) {
+            const dir = join(runtimeRoot, ver);
+            for (const exe of [join(dir, 'electron.exe'), join(dir, 'Electron.app', 'Contents', 'MacOS', 'Electron'), join(dir, 'electron')]) {
               if (existsSync(exe)) add('托管 runtime ' + ver, exe);
             }
-          } catch { /* 读不到托管 runtime 目录 */ }
-          break;
-        }
-        const parent = dirname(cursor);
-        if (parent === cursor) break;
-        cursor = parent;
+          }
+        } catch { /* 读不到托管 runtime 目录 */ }
+        break;
       }
+      const parent = dirname(cursor);
+      if (parent === cursor) break;
+      cursor = parent;
+    }
+    if (isMac) {
+      // mac 上可执行文件形态是 Electron.app/Contents/MacOS/Electron
+      const macExe = (dir) => join(dir, 'node_modules', 'electron', 'dist', 'Electron.app', 'Contents', 'MacOS', 'Electron');
+      add('扩展包自带 Electron', macExe(EXTENSION_DIR));
+      add('安装目录 Electron', macExe(paths.electronDir));
+      add('安装目录 node_modules', macExe(paths.home));
+      add('开发目录 Electron', macExe(join(EXTENSION_DIR, 'overlay-electron')));
+      // npm 市场安装（pnpm isolated）：依赖在扩展包目录的上一层
+      const upPkg = findElectronPkgDir(EXTENSION_DIR);
+      if (upPkg) add('扩展包上级 Electron', join(upPkg, 'dist', 'Electron.app', 'Contents', 'MacOS', 'Electron'));
     } else {
       const name = process.platform === 'win32' ? 'electron.exe' : 'electron';
+      add('扩展包自带 Electron', join(EXTENSION_DIR, 'node_modules', 'electron', 'dist', name));
       add('安装目录 Electron', join(paths.electronDir, 'node_modules', 'electron', 'dist', name));
       add('安装目录 node_modules', join(paths.home, 'node_modules', 'electron', 'dist', name));
-      add('扩展包 Electron', join(EXTENSION_DIR, 'node_modules', 'electron', 'dist', name));
       add('开发目录 Electron', join(EXTENSION_DIR, 'overlay-electron', 'node_modules', 'electron', 'dist', name));
+      // npm 市场安装（pnpm isolated）：依赖在扩展包目录的上一层
+      const upPkg = findElectronPkgDir(EXTENSION_DIR);
+      if (upPkg) add('扩展包上级 Electron', join(upPkg, 'dist', name));
     }
     return rows;
   }
@@ -3272,6 +3387,211 @@ export class FarmWorld {
   /** Electron overlay 是否可用：launch.js 和 electron 可执行文件都在。 */
   #electronReady(paths) {
     return existsSync(join(paths.electronDir, 'launch.js')) && Boolean(this.#electronExe(paths));
+  }
+
+  /**
+   * 列出属于本扩展的 Electron 图层进程。
+   * 判据 = 命令行里带本扩展图层 main.js 的绝对路径：每个图层实例都是
+   * `launch.js → spawn(<electron>, [<main.js>, ...])` 拉起来的，命令行里必然带它。
+   * 只按这条路径匹配，**不按进程名**——用户自己的 Electron 应用命令��里没有这个路径，
+   * 不会被误杀（Electron 的渲染/GPU 子进程也不含该路径，随主进程退出即可）。
+   */
+  async #overlayPids(paths) {
+    const found = [];
+    // 同一目录可能有两种写法（mac 的 /var → /private/var 符号链接），两种都匹配。
+    const dirs = new Set([paths.electronDir]);
+    try { dirs.add(realpathSync(paths.electronDir)); } catch { /* 目录还不存在就只用原路径 */ }
+    const needles = [...dirs].map((dir) => join(dir, 'main.js'));
+    try {
+      if (process.platform === 'win32') {
+        const needle = needles.map((p) => p.replace(/'/g, "''"));
+        const script = "$ErrorActionPreference='SilentlyContinue'; Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and (" + needle.map((n) => "$_.CommandLine.Contains('" + n + "')").join(' -or ') + ") } | ForEach-Object { $_.ProcessId }";
+        const { stdout: out } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', timeout: 15000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 });
+        for (const part of String(out || '').split(/\s+/)) {
+          const pid = Number(part);
+          if (pid > 0) found.push(pid);
+        }
+      } else {
+        const { stdout: out } = await execFileAsync('ps', ['-axo', 'pid=,command='], { encoding: 'utf8', timeout: 10000, maxBuffer: 4 * 1024 * 1024 });
+        for (const line of String(out || '').split('\n')) {
+          const m = /^\s*(\d+)\s+(.*)$/.exec(line);
+          if (!m) continue;
+          if (needles.some((n) => m[2].includes(n))) found.push(Number(m[1]));
+        }
+      }
+    } catch (err) {
+      // 枚举失败只能退回「按 pid 文件停」，此时可能有图层残留 —— 必须留下痕迹，否则查不到原因。
+      this.#host?.log?.warn?.('自定义农场：枚举桌面图层进程失败（本次只按 pid 文件停止，可能有残留图层）', { err: msg(err) });
+      return found;
+    }
+    return found;
+  }
+
+  /** 找到已装上、但二进制可能还没下载的 electron npm 包目录。 */
+  #electronPkgDir(paths) {
+    const dirs = [
+      // 主人手动指定的包目录优先：electron 装在别处时（以及测试注入假包）都靠它。
+      ...(String(this.cfg?.electronPkgDir ?? '').trim() ? [String(this.cfg.electronPkgDir).trim()] : []),
+      join(EXTENSION_DIR, 'node_modules', 'electron'),
+      join(paths.home, 'node_modules', 'electron'),
+      join(paths.electronDir, 'node_modules', 'electron'),
+    ];
+    // npm 市场安装（pnpm isolated）时依赖在扩展包目录的上一层，必须上溯才找得到。
+    const up = findElectronPkgDir(EXTENSION_DIR);
+    if (up) dirs.push(up);
+    for (const dir of dirs) {
+      try {
+        if (existsSync(join(dir, 'install.js')) && existsSync(join(dir, 'package.json'))) return dir;
+      } catch { /* 读不到就跳过 */ }
+    }
+    return null;
+  }
+
+  /** Electron 下载缓存目录（@electron/get 的默认位置；可用配置或 ELECTRON_CACHE 覆盖）。 */
+  #electronCacheDir() {
+    const configured = String(this.cfg?.electronCacheDir ?? '').trim();
+    if (configured) return configured;
+    if (process.env.ELECTRON_CACHE) return process.env.ELECTRON_CACHE;
+    if (process.platform === 'win32') return join(process.env.LOCALAPPDATA || '', 'electron', 'Cache');
+    if (process.platform === 'darwin') return join(homedir(), 'Library', 'Caches', 'electron');
+    return join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'electron');
+  }
+
+  /** 看下载缓存里最新的那个 zip 有多大 —— 主人要能看到「下到哪儿了」。 */
+  #electronDownloadProgress() {
+    const dir = this.#electronCacheDir();
+    let best = null;
+    try {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const sub = join(dir, entry.name);
+        let items = [];
+        try {
+          items = entry.isDirectory() ? readdirSync(sub, { withFileTypes: true }) : [entry];
+        } catch { continue; }
+        for (const item of items) {
+          if (!item.isFile() || !/\.zip$/i.test(item.name)) continue;
+          const file = join(sub, item.name);
+          try {
+            const st = statSync(file);
+            if (!best || st.mtimeMs > best.mtimeMs) best = { bytes: st.size, file, mtimeMs: st.mtimeMs };
+          } catch { /* 读不到就跳过 */ }
+        }
+      }
+    } catch { /* 还没有缓存目录 */ }
+    return best;
+  }
+
+  /** 下载中：刷新进度，并判断是不是卡住了（长时间一点没长）。 */
+  #updateElectronProgress() {
+    const prog = this.#electronDownloadProgress();
+    const bytes = prog ? prog.bytes : 0;
+    if (bytes !== Number(this.#electronInstall.bytes || 0)) {
+      this.#electronInstall = { ...this.#electronInstall, bytes, file: prog ? prog.file : '', updatedAt: this.now() };
+    }
+    const last = Number(this.#electronInstall.updatedAt || this.#electronInstall.at || 0);
+    if (!last) return;
+    const idle = this.now() - last;
+    if (idle <= ELECTRON_DOWNLOAD_STALL_MS) return;
+    const mins = Math.round(idle / 60000);
+    this.#electronInstall = {
+      ...this.#electronInstall,
+      state: 'failed',
+      at: this.now(),
+      message: '下载 ' + mins + ' 分钟没有新进度（可能卡住了），已停止',
+    };
+    try { this.#electronInstallChild?.kill('SIGTERM'); } catch { /* 已经退出 */ }
+    this.#electronInstallChild = null;
+    this.#host?.log?.warn?.('自定义农场：Electron 运行时下载长时间没有进展，已停止（冷却期后自动重试）', { minutes: mins });
+  }
+
+  /** 给主人看的下载进度文案。 */
+  #electronInstallText() {
+    const st = this.#electronInstall;
+    const bytes = Number(st.bytes || 0);
+    if (!bytes) return '进行中：正在连镜像，还没收到数据';
+    const mb = (bytes / 1024 / 1024).toFixed(1);
+    const idleSec = Math.max(0, Math.round((this.now() - Number(st.updatedAt || st.at || this.now())) / 1000));
+    const stuck = idleSec >= 60 ? '（已经 ' + idleSec + ' 秒没有新进度）' : '';
+    return '进行中：已下载 ' + mb + ' MB' + stuck;
+  }
+
+  /**
+   * electron 包**下载解压**是否已完成（path.txt 是 install.js 结束才写的，dist 在解压一开始就出现）。
+   *
+   * 分工要分清：这里只回答「要不要再下载一次」，**不**回答「能不能启动图层」——
+   * 能不能启动由 #electronCandidates 的 electronRuntimeComplete 说了算。
+   * 两者混在一起会出事：解压刚结束、framework 符号链接还没落盘时，这里若判成「没装好」
+   * 就会重跑一次 install.js，白白重复解压 100MB。
+   */
+  #electronBinaryReady(pkgDir) {
+    try {
+      return existsSync(join(pkgDir, 'path.txt')) && existsSync(join(pkgDir, 'dist'));
+    } catch { return false; }
+  }
+
+  /**
+   * electron@44 的 npm 包不再随安装下载二进制（包内没有 postinstall），必须显式跑它的 install.js。
+   * 检测到「包装上了但二进制没有」时后台下载一次；下载完成后下一个 tick 自动启动图层。
+   * 默认走国内镜像（GitHub Releases 直连在国内很慢）。
+   */
+  /** 失败后距下次自动重试还有几分钟（0 = 现在就可重试）。 */
+  #electronRetryInMinutes() {
+    if (this.#electronInstall.state !== 'failed') return 0;
+    const since = this.#electronInstall.at ? this.now() - this.#electronInstall.at : Infinity;
+    if (since >= ELECTRON_INSTALL_RETRY_MS) return 0;
+    return Math.max(1, Math.ceil((ELECTRON_INSTALL_RETRY_MS - since) / 60000));
+  }
+
+  #ensureElectronRuntime(paths) {
+    if (this.#electronInstall.state === 'running') {
+      // 下载中：不重复下载，但每 tick 刷新进度，并判断是不是卡住了。
+      this.#updateElectronProgress();
+      return false;
+    }
+    // 下载失败后的冷却期：这段时间内不再重试（否则每个 tick 都会重下一次 100MB）。
+    if (this.#electronRetryInMinutes() > 0) return false;
+    const pkgDir = this.#electronPkgDir(paths);
+    if (!pkgDir) return false;
+    if (this.#electronBinaryReady(pkgDir)) {
+      this.#electronInstall = { state: 'done', at: Date.now(), message: '' };
+      return false;
+    }
+    if (this.#electronInstall.state === 'done') return false;
+    const logFile = join(dirname(this.overlayFile()), 'electron-install.log');
+    try { mkdirSync(dirname(logFile), { recursive: true }); } catch { }
+    try {
+      const child = spawn(process.execPath, [join(pkgDir, 'install.js')], {
+        cwd: pkgDir,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env, ELECTRON_MIRROR: process.env.ELECTRON_MIRROR || 'https://npmmirror.com/mirrors/electron/' },
+      });
+      this.#electronInstallChild = child;
+      this.#electronInstall = { state: 'running', at: this.now(), message: '正在下载 Electron 运行时（约 100MB）', bytes: 0, updatedAt: this.now(), file: '' };
+      const write = (chunk) => { try { appendFileSync(logFile, String(chunk)); } catch { } };
+      child.stdout?.on('data', write);
+      child.stderr?.on('data', write);
+      child.on('exit', (code) => {
+        const ok = code === 0 && this.#electronBinaryReady(pkgDir);
+        this.#electronInstallChild = null;
+        // 停滞被主动停掉时状态已经是 failed，别把「没有进展」的原因覆盖成退出码。
+        if (ok) {
+          this.#electronInstall = { state: 'done', at: this.now(), message: '', bytes: 0, updatedAt: 0, file: '' };
+        } else if (this.#electronInstall.state !== 'failed') {
+          this.#electronInstall = { state: 'failed', at: this.now(), message: '下载失败（退出码 ' + code + '），日志：' + logFile };
+        }
+        this.#host?.log?.[ok ? 'info' : 'warn']?.('自定义农场：Electron 运行时' + (ok ? '下载完成' : '下载失败'), { log: logFile });
+        try { child.stdout?.unref?.(); child.stderr?.unref?.(); } catch { }
+      });
+      child.on('error', (err) => {
+        this.#electronInstall = { state: 'failed', at: this.now(), message: msg(err) };
+      });
+      child.unref();
+      this.#host?.log?.info?.('自定义农场：正在下载 Electron 运行时（约 100MB，下完自动启动图层）', { log: logFile });
+      return true;
+    } catch (err) {
+      this.#electronInstall = { state: 'failed', at: Date.now(), message: msg(err) };
+      return false;
+    }
   }
 
   #electronPidAlive() {
@@ -3293,11 +3613,13 @@ export class FarmWorld {
     try {
       const launcher = join(paths.electronDir, 'launch.js');
       const pidFile = join(this.dataDir, 'farm', 'electron.pid');
-      const child = spawn(process.execPath, [launcher, '--electron', exe, '--throttle', String(this.cfg?.throttle ?? 'off'), '--state-path', paths.overlayState, '--assets-dir', paths.assetsDir, '--pid', pidFile, '--log', join(dirname(this.overlayFile()), 'electron.log')], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
+      const logFile = join(dirname(this.overlayFile()), 'electron.log');
+      const child = spawn(process.execPath, [launcher, '--electron', exe, '--throttle', String(this.cfg?.throttle ?? 'off'), '--state-path', this.overlayFile(), '--assets-dir', paths.assetsDir, '--pid', pidFile, '--log', logFile], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
       child.unref();
       this.#layerChild = child;
       this.#layerAt = Date.now();
-      this.#host?.log?.info?.('自定义农场：已启动 Electron overlay', { electron: exe });
+      this.#electronLaunchAt = Date.now();
+      this.#host?.log?.info?.('自定义农场：已拉起 Electron overlay（等待就绪）', { electron: exe });
       return true;
     } catch (err) {
       this.#host?.log?.warn?.('自定义农场：Electron overlay 没起来', { err: msg(err) });
@@ -3305,68 +3627,30 @@ export class FarmWorld {
     }
   }
 
-  #wpfPidAlive(layer = null) {
-    try {
-      const layers = layer ? [layer] : ['bg', 'mid', 'top'];
-      for (const name of layers) {
-        const pidFile = join(this.dataDir, 'farm', 'webview-' + name + '.pid');
-        if (!existsSync(pidFile)) return false;
-        const pid = Number(readFileSync(pidFile, 'utf8').trim());
-        if (!(pid > 0)) return false;
-        process.kill(pid, 0);
-      }
-      return true;
-    } catch { return false; }
-  }
-
-  #startWpf(paths) {
-    if (process.platform !== 'win32') return false;
-    let started = false;
-    for (const layer of ['bg', 'mid', 'top']) {
-      if (this.#wpfPidAlive(layer)) continue;
-      try {
-        const script = paths.overlayScript;
-        if (!existsSync(script)) return false;
-        const pidFile = join(this.dataDir, 'farm', 'webview-' + layer + '.pid');
-        const logFile = join(dirname(this.overlayFile()), 'webview-' + layer + '.log');
-        const child = spawn('powershell.exe',
-          ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', script,
-            '-StatePath', paths.overlayState, '-HomeDir', paths.home, '-AssetsDir', paths.assetsDir,
-            '-PidPath', pidFile, '-LogPath', logFile, '-Layer', layer, '-Throttle', String(this.cfg?.throttle ?? 'off')],
-          { stdio: 'ignore', windowsHide: true });
-        child.unref();
-        try { writeFileSync(pidFile, String(child.pid)); } catch { }
-        this.#layerChild = child;
-        this.#layerAt = Date.now();
-        started = true;
-        this.#host?.log?.info?.('自定义农场：已启动 WebView2 ' + layer + ' 图层（同一套 renderer）');
-      } catch (err) {
-        this.#host?.log?.warn?.('自定义农场：WebView2 ' + layer + ' 图层没起来', { err: msg(err) });
-      }
-    }
-    return started || this.#wpfPidAlive();
-  }
-
   #ensureLayers(reason) {
     if (!this.manageLayers || this.#flag('hideFarm')) { return; }
+    // 桌面图层状态不写时（overlayEnabled 关）不启动图层：否则图层没有数据、
+    // 运行目录也不会被创建，Electron 会崩溃并被巡检反复拉起（无限重启）。
+    if (!this.#flag('overlayEnabled')) { return; }
     const paths = this.#homePath();
     const engine = this.#engine();
     const exe = this.#electronExe(paths);
-    if (engine === 'wpf') {
-      if (this.#wpfPidAlive()) return;
-      this.#startWpf(paths);
-      return;
-    }
     if (engine === 'electron' && !exe) {
-      this.#host?.log?.warn?.('自定义农场：选择 Electron 图层，但没有找到 electron.exe；回退 WPF');
+      this.#host?.log?.warn?.('自定义农场：选择 Electron 图层，但没有找到 electron.exe');
     }
-    if (this.#electronReady(paths) && (engine !== 'wpf')) {
-      if (this.#electronPidAlive()) return;
+    if (this.#electronReady(paths)) {
+      if (this.#electronPidAlive()) { this.#electronEverReady = true; return; }
+      // 冷启动窗口：Electron 就绪前 pid 文件还没落盘，此时重复拉起会开出多个图层。
+      // 只有「还没成功起来过」才等宽限期；崩溃过后仍立即重启（保留自愈）。
+      if (!this.#electronEverReady) {
+        const since = this.#electronLaunchAt ? Date.now() - this.#electronLaunchAt : Infinity;
+        if (since < ELECTRON_LAUNCH_GRACE_MS) return;
+      }
       this.#startElectron(paths);
       return;
     }
-    if (this.#wpfPidAlive()) return;
-    this.#startWpf(paths);
+    const downloading = this.#ensureElectronRuntime(paths);
+    this.#host?.log?.warn?.('自定义农场：没有可用的 Electron 运行时，桌面图层暂不启动' + (downloading ? '（已在后台下载约 100MB，下完自动启动）' : ''));
   }
 
   /** 第一次启用时自动做一次环境自检；有问题就让桌宠给主人发一条提示。 */
@@ -3377,7 +3661,7 @@ export class FarmWorld {
     this.#state.envLastCheck = { ok: check.ok, engine: check.engine, message: check.message, at: this.#state.envCheckedAt };
     if (!check.ok) {
       const text = '自定义农场环境自检发现问题：\n' + check.message +
-        '\n请把这个问题告诉主人：打开 Coopanion 设置 → 游戏配置 → 环境自检，按提示选择 WPF 图层或指定备用 Electron。';
+        '\n请把这个问题告诉主人：打开 Coopanion 设置 → 游戏配置 → 环境自检，按提示指定备用 Electron 或用托管 runtime。';
       try {
         this.#host?.pushEvent?.({
           type: 'cfarm.env',
@@ -3395,46 +3679,35 @@ export class FarmWorld {
     try { await this.#save(); } catch { /* 下次启动再说 */ }
   }
 
-  #webviewRuntime() {
-    if (process.platform !== 'win32') return false;
-    const roots = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles];
-    return roots.some((root) => root && existsSync(join(root, 'Microsoft', 'EdgeWebView', 'Application')));
-  }
-
   /** 游戏配置里的「环境自检」。 */
   #envCheck() {
     const paths = this.#homePath();
     const candidates = this.#electronCandidates(paths);
     const exe = candidates.find((r) => r.ok)?.path ?? null;
-    const wpfScript = process.platform === 'win32' && existsSync(paths.overlayScript);
-    const webviewDll = existsSync(join(paths.overlayDir, 'webview2', 'Microsoft.Web.WebView2.Wpf.dll'))
-      && existsSync(join(paths.overlayDir, 'webview2', 'WebView2Loader.dll'));
-    const webviewRuntime = this.#webviewRuntime();
-    const wpf = wpfScript && webviewDll && webviewRuntime;
     const engine = this.#engine();
     const electronOk = Boolean(exe);
-    const ok = engine === 'wpf' ? wpf : (engine === 'electron' ? electronOk : (electronOk || wpf));
+    const ok = electronOk;
     const lines = [
       '平台：' + process.platform + ' / Node ' + process.version,
       '图层引擎：' + engine,
       'Electron：' + (electronOk ? '✓ ' + exe : '✗ 缺少 Electron 运行时'),
-      'WPF/WebView2 图层：' + (wpf ? '✓ 可用' : '✗ 不可用'),
+      'Electron 运行时下载：' + (this.#electronInstall.state === 'running' ? this.#electronInstallText()
+        : this.#electronInstall.state === 'done' ? '✓ 已完成'
+          : this.#electronInstall.state === 'failed'
+            ? ('✗ ' + this.#electronInstall.message + '，将在 ' + this.#electronRetryInMinutes() + ' 分钟后自动重试')
+            : '未开始'),
     ];
-    if (!wpf) lines.push('WebView2 脚本=' + (wpfScript ? '✓' : '✗') + '，WebView2 库=' + (webviewDll ? '✓' : '✗') + '，WebView2 运行时=' + (webviewRuntime ? '✓' : '✗'));
-    if (!electronOk) lines.push('没有 Electron 时会用 WPF 图层；不会为了安装扩展再下载 Electron。');
-    else if (engine === 'wpf') lines.push('当前选择 WPF；Electron 已找到但不会启动。');
+    if (!electronOk) lines.push('没有找到可用的 Electron 运行时，桌面图层不会启动。扩展自带的 Electron 依赖在安装时按平台下载一次；若被安装流程跳过，可在「游戏配置 → 图层引擎」指定备用 Electron 路径。');
     return {
       ok,
       engine,
       platform: process.platform,
       node: process.version,
       electron: { ok: electronOk, path: exe },
+      electronInstall: { ...this.#electronInstall },
       electronCandidates: candidates,
-      wpf: { ok: wpf, path: paths.overlayScript },
       message: lines.join('\n'),
-      text: ok
-        ? '环境自检通过：' + (engine === 'electron' || (engine === 'auto' && electronOk) ? 'Electron 运行时可用' : 'WPF 图层可用（未检测到 Electron）')
-        : '环境自检未通过：缺少当前引擎需要的运行时',
+      text: ok ? '环境自检通过：Electron 运行时可用' : '环境自检未通过：缺少 Electron 运行时',
     };
   }
 
@@ -3442,7 +3715,7 @@ export class FarmWorld {
    * 不再做周期巡检。
    * 旧版每 90 秒检查一次 weeds.pid，发现"不在"就重启整组图层 —— 结果把健康的
    * 背景层也一起杀掉，日志停在 snapshot 却没有任何 closed/CAUGHT（外部 Stop-Process）。
-   * 现在：图层进程由 overlay\restart-layers.ps1 的守护自己看护，World 只在启动时 -Ensure。
+   * 现在：图层进程由 Electron 侧自己看护，World 只在启动时确保一次。
    */
 
   /** 背包/图层 -> World 的命令文件（UI 不能直接调工具，用文件当通道）。 */
@@ -3616,7 +3889,7 @@ export class FarmWorld {
     await this.#queue;
     await this.#save();
     // 桌宠 App 退出 / 禁用自定义农场时，图层也跟着退（正常退出的快路径；
-    // 崩溃退出由 restart-layers.ps1 里"桌宠不在 + state.json 过期"兜底）
+    // 崩溃退出时靠 Electron 图层自身退出）
     await this.#stopLayers('World 停止').catch(() => {});
     this.#state = null;
     this.#host = null;

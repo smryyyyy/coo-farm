@@ -14,12 +14,34 @@ function arg(name, fallback = '') {
 
 const statePath = path.resolve(arg('state-path', path.join(__dirname, '..', 'overlay', 'runtime', 'state.json')));
 const screensPath = path.join(path.dirname(statePath), 'screens.json');
+
+// userData 必须独立出来：Electron 的 single instance lock 是按 userData 目录算的。
+// 我们用的是官方 Electron.app（app.name 就是 "Electron"），不显式设置的话会落到
+// ~/Library/Application Support/Electron —— 那是所有用官方 Electron 的应用共用的目录，
+// 别的应用先启动就会把我们的图层踢掉（Another instance of Electron is already running），
+// 表现是桌面农场窗口莫名不出现。
+// 必须在 requestSingleInstanceLock 之前设置：锁用的就是这个目录，顺序反了等于没隔离。
+const userDataDir = path.join(path.dirname(statePath), 'electron-userdata');
+try {
+  fs.mkdirSync(userDataDir, { recursive: true });
+  app.setPath('userData', userDataDir);
+} catch { /* 建不出来就退回默认目录，不让图层整个起不来 */ }
 const assetsDir = path.resolve(arg('assets-dir', path.join(__dirname, '..', 'assets', 'sprites')));
 const logPath = arg('log', '');
 const pidPath = arg('pid', '');
 const rawThrottle = String(arg('throttle', 'off'));
 const THROTTLE = ['off', 'auto', 'on'].includes(rawThrottle) ? rawThrottle : 'off';
-const logStream = logPath ? fs.createWriteStream(logPath, { flags: 'a' }) : null;
+// 日志目录可能还不存在（首次启动 / 状态目录没建）：先建目录再开流。
+// 并且必须监听 'error'：否则 createWriteStream 异步打开失败会变成未捕获异常，
+// 整个图层进程直接崩溃，而调用方看不到任何原因。
+let logStream = null;
+if (logPath) {
+  try {
+    fs.mkdirSync(path.dirname(logPath), { recursive: true });
+    logStream = fs.createWriteStream(logPath, { flags: 'a' });
+    logStream.on('error', () => { logStream = null; });
+  } catch { logStream = null; }
+}
 function log(s) {
   const line = new Date().toISOString() + ' [electron] ' + s + '\n';
   if (logStream) logStream.write(line);
@@ -91,7 +113,7 @@ function bounds() {
  * macOS:   2 块（无跨进程 owned window，改用 NSWindowLevel 阶梯）：
  *   under = bg+mid 合并，level 'floating'（与桌宠同级，靠「农场永不激活」落在桌宠之下）
  *   over  = 仅 top，level 'status'（硬保证高于桌宠的 floating）
- *   under 层是否降级为 'normal'（硬保证在桌宠下，代价是被普通窗口遮挡）留作配置项，实机再定默认。
+ *   under 层确定用 'floating'（桌宠要浮在桌面/普通窗口之上）；不降级 normal（normal 会被普通窗口遮住桌宠，不可取）。
  */
 function platformLayers() {
   if (IS_MAC) {

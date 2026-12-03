@@ -18,12 +18,23 @@ $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 Write-Host ''
 Write-Host '=== 自定义农场 · 停用 ===' -ForegroundColor Cyan
 
-# 1) 停两块图层（守护 + 背景 + 野草）
-$layers = Join-Path $PetHome 'overlay\restart-layers.ps1'
-if (Test-Path -LiteralPath $layers) {
-    & $layers -Stop -Quiet | Out-Null
-    Write-Host '  已停止桌面图层' -ForegroundColor Green
+# 1) 停桌面图层（Electron，按 pid 文件停；不再依赖已删除的 WPF 守护脚本）
+$pidCandidates = @(
+    (Join-Path $CoopanionData 'farm\electron.pid'),
+    (Join-Path $CoopanionData 'home\companion\data\farm\electron.pid')
+)
+$stopped = $false
+foreach ($pf in $pidCandidates) {
+    if (-not (Test-Path -LiteralPath $pf)) { continue }
+    try {
+        $procId = [int]((Get-Content -LiteralPath $pf -Raw).Trim())
+        if ($procId -gt 0) { Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue; $stopped = $true }
+        Remove-Item -LiteralPath $pf -Force -ErrorAction SilentlyContinue
+    } catch {
+        Write-Host ('  停止桌面图层失败：' + $_.Exception.Message) -ForegroundColor Yellow
+    }
 }
+if ($stopped) { Write-Host '  已停止桌面图层' -ForegroundColor Green }
 
 # 2) 删登录快捷方式（老版本留下的）+ 旧静默启动器
 $lnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'Coopanion 种田图层.lnk'

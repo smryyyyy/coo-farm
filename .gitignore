@@ -17,7 +17,6 @@ node_modules/
 Thumbs.db
 desktop.ini
 
-custom-farm/overlay/
 custom-farm/assets/
 
 overlay-electron/node_modules/

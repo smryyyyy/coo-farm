@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 const here = dirname(fileURLToPath(import.meta.url));
 const pkg = resolve(here, '..');
 const root = resolve(pkg, '..');
-const dirs = ['overlay', 'overlay-electron', 'assets'];
+const dirs = ['overlay-electron', 'assets'];
 
 for (const name of dirs) {
   const src = join(root, name);
@@ -24,11 +24,10 @@ for (const name of dirs) {
     recursive: true,
     filter: (path) => {
       const normalized = path.replace(/\\/g, '/');
-      if (normalized.includes('/overlay/runtime')) return false;
       if (normalized.includes('/overlay-electron/node_modules')) return false;
       if (normalized.endsWith('.log') || normalized.endsWith('.pid')) return false;
       return true;
     },
   });
 }
-console.log('pack-prepare: copied overlay, overlay-electron, assets into custom-farm/');
+console.log('pack-prepare: copied overlay-electron, assets into custom-farm/');

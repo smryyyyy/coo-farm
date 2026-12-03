@@ -1,6 +1,25 @@
 # Changelog
 
-本项目（Coopanion 自定义农场扩展）的版本变更记录。日期使用本地时间，格式参考 Keep a Changelog。
+本项目（Coopanion coo农场扩展）的版本变更记录。日期使用本地时间，格式参考 Keep a Changelog。
+
+## [1.0.0] - 2026-12-03
+
+### Changed
+
+- 扩展改名为 **coo农场（coo-farm）**，仓库迁到 `smryyyyy/coo-farm`，版本从 1.0.0 重新起版。
+- 画面层平台分治：Windows 保持 3 窗口（bg/mid/top）+ `zorder.ps1` 插队守护；macOS 改 2 窗口（under=floating 承载桌宠 / over=status 承载徽章），Dock 隐藏、不出启动屏、跳过 zorder。
+- 托管 Electron 候选支持 macOS：逐级上溯找 `runtimes/electron`，不额外下载 Electron。
+- `os` 声明双平台 `["win32","darwin"]`（扩展市场按 os 门禁安装；手动装/pnpm 不受限）。
+- README 重写为双平台说明；图标换成稻穗 logo（512×512）。
+
+### Removed
+
+- **移除 WPF / WebView2 回退**：删除 `overlay/` 目录（PowerShell+WPF 自绘、WebView2 宿主与其守护脚本）、`#startWpf` / `#wpfPidAlive` / `#webviewRuntime`，图层引擎不再有 WPF 选项，`#stopLayers` 统一按 `electron.pid` 停止。
+
+### Fixed
+
+- 修复 selftest「成熟事件推送」段崩溃：假时钟单槽改为按 handle 并发 Map，主 tick 无条件触发、一次性定时器按 dueAt 到期、等全部主 tick 重武装；selftest 现为 188/188 确定性通过。
+- `describe.json` 随代码重新生成（环境自检文案去掉 WPF）。
 
 ## [0.40.4] - 2026-11-15
 

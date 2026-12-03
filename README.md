@@ -1,4 +1,4 @@
-<h1 align="center">自定义农场 · custom-farm</h1>
+<h1 align="center">coo农场 · coo-farm</h1>
 
 <p align="center">
   <img src="https://img.shields.io/badge/Node.js-22%2B-3C8732?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node 22+">
@@ -47,7 +47,7 @@
 
 - **Windows**：图层拆成 `bg` / `mid` / `top` 三个透明窗口（`bg` 在桌宠下、`mid` 在桌宠后方/下层前方、`top` 是桌宠的 owned window 永远在上层）；`zorder.ps1` 层级守护每 500ms 重新确认桌宠窗口，桌宠重新置顶/显隐/点击/重建后自动重新挂 owner，防止图层整体翻转。
 - **macOS**：改双窗口——`under`（floating 级，承载桌宠）+ `over`（status 级，承载徽章），Dock 隐藏、不出启动屏、跳过 zorder 守护。
-- **托管 Electron**：逐级上溯复用桌宠已下载的 Electron 运行时，零额外下载；画面优先走它，没有时 Windows 回退 WPF/WebView2（同一套 Canvas 渲染器，视觉一致）。
+- **托管 Electron**：逐级上溯找宿主已下载的 Electron 运行时（`runtimes/electron`），找到就零额外下载；宿主没提供时由扩展自己后台下载（约 100MB，走国内镜像，进度在「游戏配置 → 环境自检」里）。画面统一走 Electron（Windows 三窗口 + zorder 守护，macOS 双窗口）。
 
 ---
 
@@ -55,11 +55,31 @@
 
 ### 1、从扩展市场安装（推荐）
 
-在 Coopanion 扩展页搜索「自定义农场」或 `@lily-cooperative/custom-farm`，安装后启用 World。
+在 Coopanion 扩展页搜索「coo农场」或 `coo-farm`，安装后启用 World。
 
-扩展包自带 `overlay` / `overlay-electron` / `assets`，第一次启动会复制到安装目录，不需要另外准备项目文件夹。
+扩展包自带 `overlay-electron` / `assets`，第一次启动会复制到安装目录，不需要另外准备项目文件夹。
 
 ### 2、本地开发
+
+**macOS**：Coopanion 0.2.27 的界面里还没有「从本机目录安装」入口，走命令行（就是官方文档里的 `cd extensions && corepack pnpm add <目录>`）：
+
+```bash
+mkdir -p ~/Library/Application\ Support/Coopanion/extensions
+cd ~/Library/Application\ Support/Coopanion/extensions
+printf '{\n  "name": "cortico-extensions",\n  "private": true,\n  "dependencies": {}\n}\n' > package.json
+touch pnpm-workspace.yaml
+pnpm add --config.strict-dep-builds=false "link:/绝对路径/到/custom-farm"
+```
+
+装完重启进程（改完扩展代码也要重启才生效）：
+
+```bash
+curl -X POST http://127.0.0.1:17788/api/run/restart
+```
+
+> 装的是 link：改仓库里的代码重启即生效，不用重新打包。扩展第一次启动会把 `overlay-electron` / `assets` 复制到安装目录；Electron 运行时缺失时会自动后台下载（约 100MB，走国内镜像），进度见「游戏配置 → 环境自检」。
+
+**Windows**：
 
 ```powershell
 # 注册本地 link
@@ -76,11 +96,11 @@ Invoke-RestMethod -Method Post http://127.0.0.1:17788/api/worlds/restart
 
 ## 游戏配置（WebUI）
 
-- **环境自检**：页面顶部检查 Electron / WPF（WebView2）运行时；显示「缺少 Electron 运行时」或「WPF/WebView2 可用」；第一次启用缺运行时会推一次事件让桌宠转告主人。
+- **环境自检**：页面顶部检查 Electron 运行时；显示「缺少 Electron 运行时」；**下载中会显示已下载多少 MB（进度从 Electron 的下载缓存实时量出来），长时间没有新进展会被判定为卡住、自动停止并在冷却期后重试**；第一次启用缺运行时会推一次事件让桌宠转告主人。
 - **性能**：图层节流可选「不节流（默认）/ 自动 / 节流」；改完自动重启图层，默认不节流保证收获动画跟手。
-- **图层引擎**：自动（有备用 Electron 就用，否则 WPF/WebView2）/ 备用 Electron / WPF（WebView2）；不会为安装扩展下载 Electron。
+- Electron 是运行时依赖（`electron@^44.4.4`，与桌宠同版本）：Electron 44 的 npm 包**不会随安装下载二进制**（包内没有 postinstall），扩展会在检测到「包装上了但没有二进制」时后台执行它的 `install.js` 下载对应平台版本（约 100MB，默认走国内镜像 `npmmirror`，日志见安装目录 `electron-install.log`）；命中桌宠已下载的 Electron 或托管 runtime（逐级上溯找 `runtimes/electron`）时零下载。落地方式见仓库根 `MACOS-移植方案.md`。
 - **安装路径**：默认 `<Coopanion 数据目录>\custom-farm`；修改后自动停图层、搬目录、重启。
-- **显示器**：「自动」用主屏，或从下拉选任意一块屏幕；Electron 图层约 1 秒内移动过去，WPF/WebView2 回退使用主屏。
+- **显示器**：「自动」用主屏，或从下拉选任意一块屏幕；Electron 图层约 1 秒内移动过去。
 - **备份存档**：把 `state.json` 和 `custom.json` 复制到 `data\farm\backups\backup-时间\`；「读取存档」只恢复 state.json，若里面有当前设置中不存在的物品/动物会警告并拒绝读取。
 - **重置一切**：先自动备份，再清空存档和全部自定义设置，World 自动重启；安装路径和上传的 PNG 不会被删。
 - **模板**：「设置模板」在「游戏配置」顶部；导入前会提示模板变更可能影响背包已有物品。
@@ -99,7 +119,6 @@ Invoke-RestMethod -Method Post http://127.0.0.1:17788/api/worlds/restart
 | 路径 | 作用 |
 |---|---|
 | `custom-farm/` | 扩展本体：`src/` 逻辑、`dist/` WebUI、`tools/` 自测和打包脚本、`icon.png`、`describe.json` |
-| `overlay/` | WPF/WebView2 回退（同一套渲染器） |
 | `overlay-electron/` | Electron 桌面图层（`main.js` / `renderer.js` / `zorder.ps1`） |
 | `assets/sprites/` | 内置作物/杂草/地面/装饰/图标 PNG |
 | `scripts/` | 本地安装/停用脚本 |
@@ -114,8 +133,7 @@ Invoke-RestMethod -Method Post http://127.0.0.1:17788/api/worlds/restart
 
 - Coopanion `>= 0.2.13`，World API `6`；Node.js `>= 22`（Coopanion 自带）。
 - **双平台**：Windows 10/11 + macOS；Linux 暂不支持。`os` = `["win32","darwin"]`，扩展市场按 `os` 门禁安装（本机平台不在其中则禁用安装，手动装/pnpm 不受限）。
-- Electron 不是 npm 依赖：画面优先复用桌宠已下载的 Electron，没有时用托管 Electron（逐级上溯找 `runtimes/electron`，不下载）；Windows 没有 Electron 时回退 WPF/WebView2。
-- WPF 回退需要 Windows 10/11 的 WebView2 Runtime（系统一般自带），macOS 不适用。
+- Electron 是运行时依赖（`electron@^44.4.4`，与桌宠同版本）：安装时按平台下载一次（各平台约 100MB）；宿主若提供托管 runtime（逐级上溯找 `runtimes/electron`）则命中就不额外下载 —— **macOS 上目前宿主没有提供，一律走下载**。
 - Windows 10/11 已实机测试；macOS 代码完成、待实机验证（floating 层级顺序 / status 是否压菜单栏 / 手动装后 World 加载）。
 
 ## 许可

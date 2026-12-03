@@ -7,7 +7,7 @@
   可选参数：
     -PetHome <dir>         项目根目录（默认=本脚本的上一级）
     -CoopanionData <dir>   Coopanion 的 data 目录（默认 %LOCALAPPDATA%\Programs\Coopanion\data）
-    -NoOverlay             不启动桌面图层
+    -NoOverlay             不提示图层启动（图层实际由 World 拉起 Electron）
 #>
 param(
     [string]$PetHome = (Split-Path -Parent $PSScriptRoot),
@@ -29,7 +29,7 @@ Write-Host ''
 $need = @(
     'custom-farm\src\index.js',
     'custom-farm\src\world.js',
-    'overlay\overlay.ps1',
+    'overlay-electron\main.js',
     'assets\sprites'
 )
 foreach ($n in $need) {
@@ -89,12 +89,9 @@ if ($hasPnpm) {
     Step '本机 PATH 里没有 pnpm —— Coopanion 启动时会自己装扩展，跳过'
 }
 
-# 4) 启动两块桌面图层（单守护：背景层 + 野草前景层，自愈、无弹窗）
+# 4) 桌面图层由 World 自己拉起（Electron，跨平台），这里不再单独启动脚本
 if (-not $NoOverlay) {
-    $layers = Join-Path $PetHome 'overlay\restart-layers.ps1'
-    & $layers -Restart -WaitSec 25 | ForEach-Object { if ($_ -ne '') { Step ('  ' + $_) } }
-    if ($LASTEXITCODE -ne 0) { Step '图层没完全起来（可以再跑一次 overlay\restart-layers.ps1 看日志）' }
-    else { Step '两块桌面图层已启动' }
+    Step '桌面图层随 World 启动（Electron 图层，无需单独拉起）'
 }
 
 # 5) 图层现在跟着桌宠走（桌宠退出/隐藏，图层也退出/隐藏），不再放登录自启快捷方式；

@@ -56,7 +56,7 @@ export const DEFAULTS = {
   installPath: '',
   /** 选中的显示器 id；空 = 自动（主屏）。 */
   screen: '',
-  /** 图层引擎：auto = 有备用 Electron 就用，否则 Windows 用 WPF；wpf = 只用 WPF；electron = 只用 Electron。 */
+  /** 图层引擎：auto = 找备用 Electron（或用托管 runtime）；electron = 强制 Electron。 */
   overlayEngine: 'auto',
   /** 备用 electron.exe / electron 可执行文件路径；空 = 自动找。 */
   electronPath: '',

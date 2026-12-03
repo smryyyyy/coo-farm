@@ -1,0 +1,87 @@
+{
+  "name": "@lily-cooperative/custom-farm",
+  "version": "0.40.4",
+  "type": "module",
+  "private": false,
+  "publishConfig": {
+    "access": "public"
+  },
+  "description": "自定义农场（Custom Farm）—— 给你的桌宠自定义一个农场，让它开心地生活。田地、作物、动物、天气、状态、道具和贴图都可以自由调整。",
+  "keywords": [
+    "cortico-world",
+    "coopanion",
+    "farm",
+    "种田",
+    "自定义农场",
+    "customizable"
+  ],
+  "license": "MIT",
+  "author": {
+    "name": "lily_cooperative",
+    "email": "lily_cooperative@users.noreply.github.com",
+    "url": "https://github.com/LilyCooperative"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LilyCooperative/Coopanion_Custom_Farm.git",
+    "directory": "custom-farm"
+  },
+  "homepage": "https://github.com/LilyCooperative/Coopanion_Custom_Farm#readme",
+  "bugs": {
+    "url": "https://github.com/LilyCooperative/Coopanion_Custom_Farm/issues"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "main": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "files": [
+    "src",
+    "dist",
+    "overlay",
+    "overlay-electron",
+    "assets",
+    "templates",
+    "icon.png",
+    "describe.json",
+    "README.md",
+    "CHANGELOG.md",
+    "AGENTS.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "prepack": "node tools/pack-prepare.mjs",
+    "postpack": "node tools/pack-clean.mjs"
+  },
+  "cortico": {
+    "kind": "world",
+    "api": 6,
+    "displayName": "自定义农场",
+    "locales": {
+      "zh": {
+        "displayName": "自定义农场",
+        "description": "给你的桌宠自定义一个农场，让它开心地生活。田地、作物、动物、天气、状态、道具和贴图都可以自由调整。"
+      },
+      "en": {
+        "displayName": "Custom Farm",
+        "description": "Build a custom farm for your desktop pet and let it live happily. Fields, crops, animals, weather, states, items and sprites are all customizable."
+      }
+    },
+    "tags": [
+      "game",
+      "companion",
+      "internal-state",
+      "experimental"
+    ],
+    "describe": "describe.json",
+    "icon": "icon.png",
+    "webUiClient": "dist/webui.js",
+    "webUiStyle": "dist/webui.css"
+  },
+  "os": [
+    "win32",
+    "darwin"
+  ]
+}

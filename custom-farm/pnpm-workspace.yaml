@@ -1,0 +1,4 @@
+# Coopanion/Cortico 扩展市场按 pnpm-workspace.yaml 的 allowBuilds 决定跑哪些依赖的安装构建脚本。
+# 本扩展是纯 JS（测试跑 node tools/selftest.mjs），cortico 仅为 devDependency（契约/类型检查），
+# 无原生构建脚本；若后续引入带构建脚本的依赖，在此加 <包名>: true 放行。
+allowBuilds: {}

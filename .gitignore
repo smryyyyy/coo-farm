@@ -1,0 +1,32 @@
+# 运行时状态 / 日志 / 快照（每台机器自己生成，不进版本库）
+overlay/runtime/
+*.log
+*.pid
+
+# 手工备份
+_backup/
+
+# Python / Node 缓存
+__pycache__/
+*.pyc
+node_modules/
+.venv/
+.pnpm-store/
+
+# Windows 杂项
+Thumbs.db
+desktop.ini
+
+custom-farm/overlay/
+custom-farm/assets/
+
+overlay-electron/node_modules/
+overlay-electron/runtime/
+
+# 生成文档 / 本地归档 / 旧打包产物
+docs/
+custom-farm/*.tgz
+
+# 临时调试产物
+_edge_profile*/
+_config_dom*.html

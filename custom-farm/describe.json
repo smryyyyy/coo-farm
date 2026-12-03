@@ -1,0 +1,424 @@
+{
+  "tools": [
+    {
+      "name": "cfarm_status",
+      "description": "查看田地：每棵作物的位置 xPct（屏幕底部百分比）、等级、成熟进度、水分、是否熟了/枯萎了、还能收几次，以及背包里有什么、地上掉了什么、野草有几丛/哪些能收、摆放的装饰物在哪个位置、主人自定义的状态（数值 + 开关）当前是多少。最后一行「最近田里的变化」会列出最近少掉的棵和原因——田空了先看这行，别当成存档被清。想知道情况就查这个，田地不会主动推送生长进度。",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      },
+      "tags": [
+        "read",
+        "snapshot"
+      ],
+      "summary": {
+        "zh": "看田：每棵作物的位置、等级、进度、水分、是否可收/枯萎，外加背包、地上的掉落物、摆放的装饰物位置和最近田里的变化（少了哪棵、为什么）。",
+        "en": "Show every plant (position, level, progress, moisture, ripe/wilted) plus the bag, the drops, placed decorations and recent field changes (which plant is gone and why)."
+      }
+    },
+    {
+      "name": "cfarm_stand",
+      "description": "站到某个位置。at 必填：先用桌宠自己的 pet_move_to 走过去，再把到达的位置（回执里那个百分比除以 100）填进 at。给了 plot 还会顺便校验你有没有真的站到那棵旁边。播种、收割、捡东西都要靠它放行。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "你现在的位置（0~1），pet_move_to 回执里那个百分比除以 100。必填。"
+          },
+          "plot": {
+            "type": "integer",
+            "description": "可选：顺便声明你站在几号地旁边。"
+          }
+        },
+        "required": [
+          "at"
+        ],
+        "additionalProperties": false
+      },
+      "tags": [
+        "write"
+      ],
+      "summary": {
+        "zh": "站到某个位置（at 必填），播种/收割/捡东西都要先站过去。",
+        "en": "Stand at a position (at is required); planting, harvesting and collecting all need it."
+      }
+    },
+    {
+      "name": "cfarm_plant",
+      "description": "在脚下种一棵。必须先用 pet_move_to 走过去并 cfarm_stand 报好位置。种一棵要消耗 1 包对应种子（背包里的 seed_tomato 这种）；没有种子就自己补 1~2 包（cfarm_shop 看价、cfarm_buy 买），不用问主人。crop 可以填作物名（番茄/南瓜/玉米/土豆/草莓/小白菜等），不填就按轮作自动选；x 不填就种在脚下，也可以自己指定 0~1，但必须在当前农田范围内（农田始终以屏幕中心为中线，宽度可调）。默认允许轻微重叠，太挤会被拒绝并告诉你已经种在哪些百分比。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "crop": {
+            "type": "string",
+            "description": "作物名或者 key；不填自动轮作。"
+          },
+          "x": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "种在屏幕底部哪个位置；不填就种在脚下。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "tags": [
+        "write"
+      ],
+      "summary": {
+        "zh": "在脚下种一棵：要消耗 1 包对应种子（种子在背包里，没有就自己补 1~2 包），位置可自己挑，两棵不能重叠。",
+        "en": "Plant one at your feet; consumes one seed pack from the bag (restock 1–2 packs yourself if empty), position optional, no overlap."
+      }
+    },
+    {
+      "name": "cfarm_water",
+      "description": "浇水：走到一棵旁边（先 pet_move_to + cfarm_stand），一次把够得着的这一片全浇透（含旁边几棵，不用一株一株浇）。给 plot 就以那棵为中心，省略就以你站的位置为中心。已经浇透的会跳过。太久不浇会枯萎，枯了浇不活，要拔掉重种。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "plot": {
+            "type": "integer",
+            "description": "可选：以这棵为中心浇它和旁边够得着的；省略则浇你脚下够得着的全部。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "tags": [
+        "write"
+      ],
+      "summary": {
+        "zh": "浇水：一次浇透脚下够得着的一片（含旁边几棵），已经浇透的会跳过。",
+        "en": "Water the whole reachable patch in one call (neighbours included); already-full plants are skipped."
+      }
+    },
+    {
+      "name": "cfarm_harvest",
+      "description": "收割脚下这棵熟的作物，或者一丛长成、带收获物的杂草。产物会掉在地上，不会直接进背包——收完再 cfarm_collect 才拿到手。必须站过去。番茄能收 4 次、草莓 5 次，收完退回中间等级继续长；小麦/土豆/卷心菜/玉米/南瓜只能收 1 次，收完就拔掉（所以收一次地里就少一棵，不是 bug）。杂草要长到最高阶段才收得动；没配收获物的杂草只能靠 cfarm_plant 铲掉。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "plot": {
+            "type": "integer",
+            "description": "收哪一棵；省略则收脚下这棵。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "tags": [
+        "write"
+      ],
+      "summary": {
+        "zh": "收脚下这棵熟的，产物掉在地上，要用 cfarm_collect 捡。",
+        "en": "Harvest the ripe plant at your feet; the produce drops on the ground and must be collected."
+      }
+    },
+    {
+      "name": "cfarm_quickfarm",
+      "description": "一次完成脚下这一片的收、捡、补种、浇水。配合 pet_move_to 使用：先让桌宠走到 x 附近，再调用本工具，不需要再单独 cfarm_stand。默认收成熟作物并捡进背包、自动补同种种子（种子不够会尝试买）、给附近作物浇水；传入 clear:true 会先铲掉附近的枯苗/活作物再补种。返回每个动作的结果。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "x": {
+            "type": "number",
+            "description": "目标位置 0~1；省略则用当前站立位置。"
+          },
+          "plot": {
+            "type": "integer",
+            "description": "可选：以这块地为中心。"
+          },
+          "crop": {
+            "type": "string",
+            "description": "可选：补种指定作物；默认沿用被收作物的种类。"
+          },
+          "clear": {
+            "type": "boolean",
+            "description": "是否先铲掉附近枯死/挡路的作物。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "tags": [
+        "write"
+      ],
+      "summary": {
+        "zh": "一次完成附近收、捡、补种、浇水；配合 pet_move_to 使用。",
+        "en": "Harvest, collect, replant and water nearby in one call after pet_move_to."
+      }
+    },
+    {
+      "name": "cfarm_clear",
+      "description": "铲除脚下的作物或杂草：活的、枯的、野草都能铲，不产生收获物。要先用 pet_move_to + cfarm_stand 站到旁边；给 plot 可指定地号。用户说“拔掉/铲掉/清掉”活作物时用这个，不要用只拔枯苗的 cfarm_pull。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "plot": {
+            "type": "integer",
+            "description": "铲哪一棵；省略则铲脚下最近的作物或杂草。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "tags": [
+        "write"
+      ],
+      "summary": {
+        "zh": "铲掉脚下活/枯作物或杂草，不产生收获物；用户说拔掉/铲掉时用它。",
+        "en": "Clear a live/dead crop or weed at your feet without harvesting; use it for explicit removal."
+      }
+    },
+    {
+      "name": "cfarm_pull",
+      "description": "拔掉一棵枯萎的作物（要站在它跟前）。枯萎的作物浇不活，只能拔掉重种；拔的时候会冒一团烟。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "plot": {
+            "type": "integer",
+            "description": "拔哪一棵；省略则拔脚下这棵。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "tags": [
+        "write"
+      ]
+    },
+    {
+      "name": "cfarm_sell",
+      "description": "把背包里有出售价的道具卖掉换金币（作物/种子/消耗品/装饰）。没在「道具自定义」里设出售价的不能卖。不给 count 就全卖。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "item": {
+            "type": "string",
+            "description": "背包里的 item id 或名字，比如 tomato / 番茄 / seed_tomato。"
+          },
+          "count": {
+            "type": "integer",
+            "description": "卖几个；省略=全卖。"
+          }
+        },
+        "required": [
+          "item"
+        ],
+        "additionalProperties": false
+      },
+      "tags": [
+        "write"
+      ]
+    },
+    {
+      "name": "cfarm_shop",
+      "description": "看商店：列出所有设了购买价的种子/消耗品/装饰（买价、卖价）。没设购买价的不在商店；没设出售价的不能卖。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "seed",
+              "consumable",
+              "decor",
+              "animal",
+              "furniture",
+              "all"
+            ],
+            "description": "看哪一类；默认 all。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "tags": [
+        "read"
+      ]
+    },
+    {
+      "name": "cfarm_buy",
+      "description": "买设了购买价的道具（种子/消耗品/装饰）：id 是道具 id（seed_tomato），count 一次买几个；也可以 items:[{id,count}] 一次买多种。买来先进背包；装饰要再用 cfarm_place 摆。种子不够可以自己补 1~2 包，不用问；买装饰/大件先问主人。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "道具 id（seed_tomato / coffee / scarecrow）"
+          },
+          "count": {
+            "type": "integer",
+            "description": "买几个（默认 1，最多 99）"
+          },
+          "items": {
+            "type": "array",
+            "description": "一次买多种（推荐，省 token）：[{id:\"seed_tomato\",count:1},{id:\"coffee\",count:2}]",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "id"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "tags": [
+        "write"
+      ]
+    },
+    {
+      "name": "cfarm_place",
+      "description": "把背包里的装饰道具放到农场地面上（消耗 1 个）。「上」层装饰和杂草同层，会清掉落点杂草；「下」层在作物后方、不清草。x 不填就放在你当前站的位置。必须先买/合成到背包里，且道具在「道具自定义」里配了摆放贴图。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "item": {
+            "type": "string",
+            "description": "装饰道具 id 或名字（比如 scarecrow / 稻草人）"
+          },
+          "x": {
+            "type": "number",
+            "description": "放到屏宽的百分之几（0~1）；省略=你站的位置"
+          }
+        },
+        "required": [
+          "item"
+        ],
+        "additionalProperties": false
+      },
+      "tags": [
+        "write"
+      ]
+    },
+    {
+      "name": "cfarm_collect",
+      "description": "把脚下够得着的掉落物收进背包。必须站过去（先 cfarm_stand 报位置）。地上没有就报错并告诉你掉落物在哪些百分比。",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      },
+      "tags": [
+        "write"
+      ],
+      "summary": {
+        "zh": "把脚下的掉落物收进背包。",
+        "en": "Pick up the drops around your feet into the bag."
+      }
+    },
+    {
+      "name": "cfarm_consume",
+      "description": "吃掉背包里的作物 / 杂草收获物，用来缓解「饥饿」这类状态。需要主人先在「状态自定义」里配好消耗行为（触发状态 + 可消耗道具 + 状态效果）。item 不填就自动挑背包里第一种可吃的；count 默认 1。吃掉后会按配置加减状态值（通常是饱食度）。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "item": {
+            "type": "string",
+            "description": "可选：产物 id 或名字（比如 tomato / 番茄）。不填自动挑。"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 99,
+            "description": "吃几个，默认 1。"
+          }
+        },
+        "additionalProperties": false
+      },
+      "tags": [
+        "write"
+      ],
+      "summary": {
+        "zh": "吃掉背包里的作物/杂草收获物，缓解「饥饿」这类状态（要主人在状态自定义里配好消耗行为）。",
+        "en": "Eat a crop/weed produce to relieve states like hunger (configured in the status page)."
+      }
+    },
+    {
+      "name": "cfarm_craft",
+      "description": "按「道具合成表」消耗背包里的材料合成道具。recipe 填合成表 id；不填就列出所有合成表和材料。材料不够会报缺什么。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "recipe": {
+            "type": "string",
+            "description": "合成表 id（不填=列出所有合成表）"
+          }
+        },
+        "additionalProperties": false
+      },
+      "tags": [
+        "write"
+      ],
+      "summary": {
+        "zh": "按「道具合成表」消耗背包材料合成道具；不填 recipe 就列出所有表。",
+        "en": "Craft from the configured recipes; without recipe it lists all recipes."
+      }
+    }
+  ],
+  "events": [
+    {
+      "type": "cfarm.ripe",
+      "description": {
+        "zh": "有作物成熟了；正文写明哪几棵、在屏幕底部百分之几，并提示走过去收、收完再捡。",
+        "en": "Some plants ripened; the text names them and their position, and says to walk over, harvest, then collect."
+      },
+      "trigger": "debounce"
+    },
+    {
+      "type": "cfarm.dry",
+      "description": {
+        "zh": "有作物土太干了；正文列出哪几棵、在屏幕底部百分之几，提示走过去浇水。",
+        "en": "Some plants are running dry; the text names them and their position and says to water them."
+      },
+      "trigger": "debounce"
+    },
+    {
+      "type": "cfarm.work",
+      "description": {
+        "zh": "请求部分合并模式下，成熟/缺水的地块被合并成一条；正文带位置，提示 pet_move_to 后一次 cfarm_quickfarm 完成收、捡、补种、浇水。",
+        "en": "In partly-merged mode, ripe/dry plots are combined into one event; it gives the position and says to use one cfarm_quickfarm after pet_move_to."
+      },
+      "trigger": "debounce"
+    },
+    {
+      "type": "cfarm.day",
+      "description": {
+        "zh": "翻到新的一天；正文带上天气、可收数量、地上的掉落物、土干的数量和背包件数。",
+        "en": "A new day started: weather, ripe count, drops on the ground, dry plants and bag size."
+      },
+      "trigger": "debounce"
+    },
+    {
+      "type": "cfarm.state",
+      "description": {
+        "zh": "自定义状态进入「桌宠主动消耗」时触发：正文列出消耗品池里当前可用的道具，让桌宠自己用 cfarm_consume 挑；随机消耗不推这条事件。",
+        "en": "A custom state in pet-choice consume mode fires: the text lists available items so the pet can pick one with cfarm_consume; random consume does not emit this event."
+      },
+      "trigger": "debounce"
+    },
+    {
+      "type": "cfarm.product",
+      "description": {
+        "zh": "动物产物掉在地上；正文写明产物、数量和屏幕位置，提示走过去 cfarm_stand 再 cfarm_collect。",
+        "en": "An animal product dropped on the ground; the text names it, its amount and position, and says to walk over and collect."
+      },
+      "trigger": "debounce"
+    },
+    {
+      "type": "cfarm.env",
+      "description": {
+        "zh": "第一次启用时环境自检发现 Electron/WPF 运行时缺失；正文说明缺什么、怎么在「游戏配置 → 环境自检」里修复，让桌宠转告主人。",
+        "en": "The first-start environment check found a missing Electron/WPF runtime; the text says what is missing and how to fix it in Game Config → Environment check, so the pet can tell its owner."
+      },
+      "trigger": "debounce"
+    }
+  ]
+}

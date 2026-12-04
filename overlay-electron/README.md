@@ -12,10 +12,10 @@ Electron 透明置顶窗口 + Canvas 渲染农场画面（状态存 `overlay/run
 
 ## 安装
 
-`electron` 是 `custom-farm/package.json` 的 dependency：
+`electron` 是 `coo-farm/package.json` 的 dependency：
 
 ```powershell
-cd custom-farm
+cd coo-farm
 npm install
 ```
 

@@ -1,5 +1,5 @@
 ﻿<#
-  显式重置自定义农场的存档（有意为之的重开，不是 bug）。
+  显式重置 Coo 农场的存档（有意为之的重开，不是 bug）。
   顺序很重要：先停 World（停机时会存档）→ 删文件 → 再启动，否则删了会被停机保存写回去。
 
   用法：.\tools\reset-farm.ps1
@@ -23,8 +23,8 @@ Write-Host ('存档路径: ' + $stateFile)
 
 if ($DryRun) { Write-Host '（-DryRun，不动手）'; return }
 
-$offBody = @{ id = 'farm'; enabled = $false } | ConvertTo-Json
-$onBody  = @{ id = 'farm'; enabled = $true }  | ConvertTo-Json
+$offBody = @{ id = 'coo-farm'; enabled = $false } | ConvertTo-Json
+$onBody  = @{ id = 'coo-farm'; enabled = $true }  | ConvertTo-Json
 
 Write-Host '1/3 停 World（会存档）…'
 Invoke-RestMethod -Uri "$Base/api/worlds/activation" -Method Post -ContentType 'application/json' -Body $offBody -TimeoutSec 30 | Out-Null

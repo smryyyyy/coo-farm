@@ -1,5 +1,5 @@
 /**
- * 自定义农场的纯逻辑层：不碰文件、不碰定时器、不碰事件，全部是「状态进、状态出」的纯函数。
+ * Coo 农场的纯逻辑层：不碰文件、不碰定时器、不碰事件，全部是「状态进、状态出」的纯函数。
  *
  * 三条硬规则都来自用户：
  *  1) 作物可以种任意多，但**不能重叠**——间距按贴图宽度算（图层是统一缩放，所以像素宽 = 真实占位）。
@@ -13,6 +13,15 @@ import { DEFAULT_WEATHERS, normalizeWeathers, weatherFxOf } from './weather.js';
 import { animalView, animalStage } from './animals.js';
 
 export const STATE_VERSION = 3;
+
+/**
+ * 「缺水」的判定线（水分 0~1 口径）。**全仓库只有这一个数**：
+ * advance() 推 cfarm.dry 事件、world.js 的合并查田提醒、overlayView 给图层的 thirsty 字段都用它。
+ *
+ * 桌面图层（overlay-electron/renderer.js）**不持有任何水分阈值**，只读后端算好的 thirsty 布尔，
+ * 所以以后改这个数，图层的水滴自动跟着走 —— 不会再出现「图层挂水滴、后端说没缺水」这种两套口径。
+ */
+export const DRY_BELOW = 0.15;
 
 /** 横向位置范围（占屏幕宽度的比例）。 */
 export const X_MIN = 0.03;
@@ -52,7 +61,7 @@ export const REACH = 0.05;
 export const DEFAULTS = {
   /** 种田交互：independent / merge / auto */
   farmMode: 'merge',
-  /** 安装目录：overlay / overlay-electron / assets 放在这里；空 = <dataDir>/custom-farm */
+  /** 安装目录：overlay / overlay-electron / assets 放在这里；空 = <dataDir>/coo-farm */
   installPath: '',
   /** 选中的显示器 id；空 = 自动（主屏）。 */
   screen: '',
@@ -847,7 +856,7 @@ export function advance(state, nowMs, cfg = DEFAULTS, random = Math.random) {
       plot.dryNotified = false;
     } else {
       plot.moisture = clamp01(plot.moisture - cfg.dryPerDay * gameDays);
-      if (plot.moisture < 0.15 && !plot.dryNotified) { plot.dryNotified = true; out.becameDry.push(plot.id); }
+      if (plot.moisture < DRY_BELOW && !plot.dryNotified) { plot.dryNotified = true; out.becameDry.push(plot.id); }
       if (plot.moisture >= 0.3) plot.dryNotified = false;
       if (plot.moisture <= 0.001) {
         if (cfg.waterWither === false) {
@@ -1230,6 +1239,8 @@ export function overlayView(state) {
         stages: crop.stages,
         x: Number(p.x),
         water: round2(clamp01(p.moisture)),
+        // 图层的水滴只看这个布尔；阈值（DRY_BELOW）只留在后端，图层不重复判断水分
+        thirsty: !p.dead && p.moisture < DRY_BELOW,
         swing: Boolean(cropOf(p.crop)?.swing),
         layer: ['top', 'mid', 'bottom'].includes(crop.layer) ? crop.layer : 'bottom',
         ready: isRipe(p),

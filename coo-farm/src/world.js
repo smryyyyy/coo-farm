@@ -1,5 +1,5 @@
 /**
- * 自定义农场 World。
+ * Coo 农场 World。
  *
  * 地里长着任意多棵作物（不重叠），每棵有自己的位置、等级、水分。
  * 熟了不发光：收下来的东西**掉在地上**，桌宠要走过去捡，捡起来才进背包。
@@ -34,6 +34,7 @@ import { normalizeWeathers, pickWeather, weatherById, weatherFxOf } from './weat
 import { advanceAnimal, animalItemOf, animalStage, animalView, normalizeAnimalState } from './animals.js';
 import {
   DEFAULTS,
+  DRY_BELOW,
   REACH,
   STATE_VERSION,
   X_MAX,
@@ -121,6 +122,24 @@ export function isElectronPkgDir(dir) {
  * 再往上就可能摸到用户自己 home 下的 node_modules/electron —— 扩展会往那儿跑 install.js 下 100MB，
  * 等于替用户改别人的目录，不能越界。
  */
+/**
+ * 选出要用的 electron 包目录。
+ *
+ * 主人显式指定了（cfg.electronPkgDir）→ **只看那个包**：指定无效就返回 null，
+ * 绝不去别处自动发现。否则会静默跑到别处的 electron 去跑 install.js，往 pnpm store
+ * 里解压几百 MB，主人从设置里根本看不到发生了什么（2026-12-04 buger 复核实证）。
+ *
+ * 没指定 → 按 dirs 的顺序自动发现，认准「package.json 里 name 是 electron + 有 install.js」。
+ */
+export function pickElectronPkgDir(pinned, dirs = []) {
+  const p = String(pinned || '').trim();
+  if (p) return isElectronPkgDir(p) ? p : null;
+  for (const dir of dirs) {
+    try { if (isElectronPkgDir(dir)) return dir; } catch { /* 读不到就跳过 */ }
+  }
+  return null;
+}
+
 export function findElectronPkgDir(fromDir, maxUp = 2) {
   let level = resolve(String(fromDir || ''));
   for (let i = 0; i < maxUp; i += 1) {
@@ -387,9 +406,9 @@ export const FARM_TOOL_DECLS = [
 ];
 
 /**
- * WebUI「配置」页签里的自定义农场玩法参数。
+ * WebUI「配置」页签里的 Coo 农场玩法参数。
  *
- * 键是 `worlds.farm.*`，必须与 `DEFAULTS` 里的键一一对应（dry-mount 会检查）。
+ * 键是 `worlds.coo-farm.*`，必须与 `DEFAULTS` 里的键一一对应（dry-mount 会检查）。
  * 都是 hot：写回 config.json 后，下一次 tick 就按新值跑，不需要重启。
  */
 function farmConfigGroups(language = 'zh', defaultHomePath = '') {
@@ -415,13 +434,13 @@ function farmConfigGroups(language = 'zh', defaultHomePath = '') {
   return [
     {
       id: 'world:farm/interaction',
-      owner: 'world:farm',
+      owner: 'world:coo-farm',
       schema: {
         type: 'object',
         title: t('交互设置', 'Interaction'),
         description: t('控制成熟、浇水和收获时桌宠要发多少次请求。模板设置已移到「游戏模板」页；若本页部分设置没有显示，重新打开本页一次即可加载。', 'Controls how many pet requests ripening, watering and harvesting cause. Template settings moved to Game templates; if some settings are missing, reopen this page once.'),
         properties: {
-          'worlds.farm.farmMode': {
+          'worlds.coo-farm.farmMode': {
             type: 'string',
             title: t('种田交互模式', 'Farming interaction'),
             description: t('请求全部独立：每次只做一个动作；请求部分合并：走过去后一次完成收获、补种、浇水；全自动无请求：作物自动收进背包、自动买种子并补种浇水，不唤醒桌宠。', 'Independent requests: one action per request. Partly merged: walk once, then harvest, replant and water in one action. Fully automatic: harvest to bag, buy seeds, replant and water without waking the pet.'),
@@ -433,64 +452,64 @@ function farmConfigGroups(language = 'zh', defaultHomePath = '') {
     },
     {
       id: 'world:farm/init',
-      owner: 'world:farm',
+      owner: 'world:coo-farm',
       schema: {
         type: 'object',
         title: t('初始化', 'Initialization'),
         description: t('新开局参数。', 'Initial values for a fresh game.'),
         properties: {
-          'worlds.farm.startCoins': int(t('新开局初始金币', 'Starting coins'), t('默认 120，只影响新开档。', 'Default 120; only affects a new save.'), 0, 100000),
-          'worlds.farm.resetCoinsNow': bool(t('重置金币', 'Reset coins'), t('打开后立即把当前金币重置为上面的初始金币。', 'Turn on to reset current coins to the starting amount above.')),
+          'worlds.coo-farm.startCoins': int(t('新开局初始金币', 'Starting coins'), t('默认 120，只影响新开档。', 'Default 120; only affects a new save.'), 0, 100000),
+          'worlds.coo-farm.resetCoinsNow': bool(t('重置金币', 'Reset coins'), t('打开后立即把当前金币重置为上面的初始金币。', 'Turn on to reset current coins to the starting amount above.')),
         },
       },
     },
     {
       id: 'world:farm/display',
-      owner: 'world:farm',
+      owner: 'world:coo-farm',
       schema: {
         type: 'object',
         title: t('显示', 'Display'),
         description: t('桌面图层放在哪块屏幕、用哪个引擎，以及是否显示。', 'Which screen and engine hosts the overlay, and whether it is shown.'),
         properties: {
-          'worlds.farm.screen': {
+          'worlds.coo-farm.screen': {
             type: 'string',
             title: t('显示器', 'Display'),
             description: t('图层放在哪块屏幕；「自动」跟随主屏。', 'Which display hosts the overlay; Auto uses the primary display.'),
             'x-options': 'farm-screens',
             'x-hot': true,
           },
-          'worlds.farm.overlayEngine': {
+          'worlds.coo-farm.overlayEngine': {
             type: 'string',
             title: t('图层引擎', 'Overlay engine'),
             description: t('自动：找备用 Electron，找不到就用托管 runtime；不会额外下载 Electron。', 'Auto finds a fallback Electron or uses the hosted runtime; no extra Electron download.'),
             'x-options': 'farm-engines',
             'x-hot': true,
           },
-          'worlds.farm.electronPath': {
+          'worlds.coo-farm.electronPath': {
             type: 'string',
             title: t('备用 Electron', 'Fallback Electron'),
             description: t('可选：electron.exe 路径。留空自动找安装目录/扩展包里的 electron。', 'Optional path to electron.exe; blank auto-detects it in the install/package folders.'),
             'x-path': { kind: 'file', extensions: ['exe'] },
             'x-hot': true,
           },
-          'worlds.farm.overlayEnabled': bool(t('写桌面图层的 state.json', 'Write the overlay state.json'), t('默认开。关掉后桌面农场停止更新。', 'On by default. Off stops the desktop farm from updating.')),
-          'worlds.farm.hideFarm': bool(t('隐藏农场', 'Hide farm'), t('勾选后停止桌面图层；农场仍在后台生长，取消勾选恢复。', 'Stop the desktop overlay; the farm keeps growing. Uncheck to show it again.')),
+          'worlds.coo-farm.overlayEnabled': bool(t('写桌面图层的 state.json', 'Write the overlay state.json'), t('默认开。关掉后桌面农场停止更新。', 'On by default. Off stops the desktop farm from updating.')),
+          'worlds.coo-farm.hideFarm': bool(t('隐藏农场', 'Hide farm'), t('勾选后停止桌面图层；农场仍在后台生长，取消勾选恢复。', 'Stop the desktop overlay; the farm keeps growing. Uncheck to show it again.')),
         },
       },
     },
     {
       id: 'world:farm/other',
-      owner: 'world:farm',
+      owner: 'world:coo-farm',
       schema: {
         type: 'object',
         title: t('其他设置', 'Other settings'),
         description: t('安装路径和图层性能等不常改的设置。', 'Less frequently changed settings such as install path and layer performance.'),
         properties: {
-          'worlds.farm.installPath': dir(
+          'worlds.coo-farm.installPath': dir(
             t('安装路径', 'Install path'),
-            t('默认 <Coopanion 数据目录>\\custom-farm；改完自动搬过去。', 'Defaults to <Coopanion data>\\custom-farm; the folder is moved automatically when changed.'),
+            t('默认 <Coopanion 数据目录>\\coo-farm；改完自动搬过去。', 'Defaults to <Coopanion data>\\coo-farm; the folder is moved automatically when changed.'),
           ),
-          'worlds.farm.throttle': {
+          'worlds.coo-farm.throttle': {
             type: 'string',
             title: t('节流', 'Throttling'),
             description: t('不节流：禁用后台/遮挡节流（推荐）。自动：交给 Chromium。节流：允许后台和遮挡时降帧。', 'Off disables background/occlusion throttling (recommended). Auto lets Chromium decide. On allows lower frame rates when backgrounded or occluded.'),
@@ -537,7 +556,7 @@ export class FarmWorld {
   #catalog = null;
 
   constructor(opts = {}) {
-    this.id = opts.id ?? 'farm';
+    this.id = opts.id ?? 'coo-farm';
     this.cfg = opts.cfg ?? {};
     this.dataDir = opts.dataDir ?? process.cwd();
     this.botDir = opts.botDir ?? process.cwd();
@@ -672,7 +691,7 @@ export class FarmWorld {
           },
         });
       } catch (err) {
-        this.#host?.log?.warn?.('自定义农场：复制安装文件失败', { from: src, to: dst, err: msg(err) });
+        this.#host?.log?.warn?.('Coo 农场：复制安装文件失败', { from: src, to: dst, err: msg(err) });
       }
     }
     // 内置动物帧是版本资源，升级时必须覆盖旧图；用户上传的 cust_* 仍保留。
@@ -687,7 +706,7 @@ export class FarmWorld {
         }
       }
     } catch (err) {
-      this.#host?.log?.warn?.('自定义农场：同步内置动物贴图失败', { err: msg(err) });
+      this.#host?.log?.warn?.('Coo 农场：同步内置动物贴图失败', { err: msg(err) });
     }
     // Electron 的 node_modules 很大，不复制；用 junction 指回扩展包里的那一份。
     const modules = join(source, 'overlay-electron', 'node_modules');
@@ -719,13 +738,13 @@ export class FarmWorld {
           cpSync(src, dst, { recursive: true });
           rmSync(src, { recursive: true, force: true });
         } catch (err) {
-          this.#host?.log?.warn?.('自定义农场：搬运安装目录失败', { from: src, to: dst, err: msg(err) });
+          this.#host?.log?.warn?.('Coo 农场：搬运安装目录失败', { from: src, to: dst, err: msg(err) });
         }
       }
     }
   }
 
-  /** 解析配置里的安装路径：留空用 <dataDir>/custom-farm，并写回配置方便在游戏配置里看到。 */
+  /** 解析配置里的安装路径：留空用 <dataDir>/coo-farm，并写回配置方便在游戏配置里看到。 */
   #prepareInstallHome() {
     const configured = String(this.cfg?.installPath ?? '').trim();
     // 测试/嵌入式使用时没有 persistConfig：直接用扩展包旁边的 home，不复制、不写配置。
@@ -772,10 +791,10 @@ export class FarmWorld {
     if (this.#catalog) {
       this.#catalog.spritesDir = this.#paths.assetsDir;
       try { this.#catalog.load(); } catch (err) {
-        this.#host?.log?.warn?.('自定义农场：新安装目录的素材读不出来', { err: msg(err) });
+        this.#host?.log?.warn?.('Coo 农场：新安装目录的素材读不出来', { err: msg(err) });
       }
     }
-    this.#host?.log?.info?.('自定义农场：安装路径已切换', { home: this.#paths.home });
+    this.#host?.log?.info?.('Coo 农场：安装路径已切换', { home: this.#paths.home });
     this.#ensureLayers('安装路径变更');
   }
 
@@ -796,10 +815,10 @@ export class FarmWorld {
         await copyFile(src, join(dir, name));
         files.push(name);
       } catch (err) {
-        this.#host?.log?.warn?.('自定义农场：备份文件失败', { file: src, err: msg(err) });
+        this.#host?.log?.warn?.('Coo 农场：备份文件失败', { file: src, err: msg(err) });
       }
     }
-    this.#host?.log?.info?.('自定义农场：已备份存档', { dir, files });
+    this.#host?.log?.info?.('Coo 农场：已备份存档', { dir, files });
     return {
       ok: true,
       path: dir,
@@ -883,7 +902,7 @@ export class FarmWorld {
     const auto = await this.#backupNow().catch(() => null);
     this.#state = null;
     await copyFile(stateFile, this.stateFile());
-    this.#host?.log?.warn?.('自定义农场：已读取备份存档', { backup: clean, autoBackup: auto?.path ?? null });
+    this.#host?.log?.warn?.('Coo 农场：已读取备份存档', { backup: clean, autoBackup: auto?.path ?? null });
     if (this.restartWorld) this.setTimeoutImpl(() => { void this.restartWorld(); }, 300);
     return {
       ok: true,
@@ -907,7 +926,7 @@ export class FarmWorld {
     try { this.persistConfig?.(Object.fromEntries(Object.keys(defaults).filter((k) => DEFAULTS[k] !== undefined).map((k) => [k, DEFAULTS[k]]))); } catch { }
     this.#syncStateValues();
     await this.#saveOrThrow();
-    this.#host?.log?.warn?.('自定义农场：已应用默认模板 田园农场', { backup: backup?.path ?? null });
+    this.#host?.log?.warn?.('Coo 农场：已应用默认模板 田园农场', { backup: backup?.path ?? null });
     return {
       ok: true,
       backup: backup?.path ?? null,
@@ -941,7 +960,7 @@ export class FarmWorld {
       state.lastMessage = '当前金币已初始化';
       return null;
     });
-    this.#host?.log?.info?.('自定义农场：当前金币已初始化', { coins });
+    this.#host?.log?.info?.('Coo 农场：当前金币已初始化', { coins });
     return { ok: true, coins, text: '当前金币已初始化为 ' + coins + '。' };
   }
 
@@ -953,7 +972,7 @@ export class FarmWorld {
     for (const file of [this.stateFile(), join(this.dataDir, 'farm', 'custom.json')]) {
       try { await unlink(file); } catch { /* 文件本来就不存在 */ }
     }
-    this.#host?.log?.warn?.('自定义农场：已重置全部存档与设置', { backup: backup?.path ?? null });
+    this.#host?.log?.warn?.('Coo 农场：已重置全部存档与设置', { backup: backup?.path ?? null });
     if (this.restartWorld) this.setTimeoutImpl(() => { void this.restartWorld(); }, 300);
     return {
       ok: true,
@@ -1084,10 +1103,10 @@ export class FarmWorld {
     const beforeDrops = (this.#state.drops ?? []).length;
     this.#state.drops = (this.#state.drops ?? []).filter((d) => known.has(d.item));
     if (this.#state.drops.length !== beforeDrops) changed = true;
-    if (changed) this.#host?.log?.info?.('自定义农场：清掉旧存档里已经不存在的道具');
+    if (changed) this.#host?.log?.info?.('Coo 农场：清掉旧存档里已经不存在的道具');
   }
   #ensureStarted() {
-    if (!this.#started || !this.#state) throw new Error('自定义农场 World 还没启动；等它启用后再试。');
+    if (!this.#started || !this.#state) throw new Error('Coo 农场 World 还没启动；等它启用后再试。');
   }
 
   #peek() {
@@ -1750,7 +1769,7 @@ export class FarmWorld {
     const next = structuredClone(this.#state);
     const size = applyFarmSize(next, cfg, this.random);
     if (size.changed) {
-      this.#host?.log?.info?.('自定义农场：' + (next.lastMessage || '农田大小调整'), {
+      this.#host?.log?.info?.('Coo 农场：' + (next.lastMessage || '农田大小调整'), {
         from: size.oldCells, to: size.newCells, removed: size.removed, refunded: size.refunded,
         weedsRemoved: size.weedsRemoved, weedsAdded: size.weedsAdded,
       });
@@ -1785,7 +1804,7 @@ export class FarmWorld {
       this.#stamp();
       await writeJsonAtomic(this.stateFile(), this.#state);
     } catch (err) {
-      this.#host?.log?.warn?.('自定义农场：状态没存下来', { file: this.stateFile(), err: msg(err) });
+      this.#host?.log?.warn?.('Coo 农场：状态没存下来', { file: this.stateFile(), err: msg(err) });
       return false;
     }
     await this.#saveOverlay();
@@ -1818,7 +1837,7 @@ export class FarmWorld {
       this.#refreshScreens();
       await writeJsonAtomic(this.overlayFile(), overlayView(this.#state));
     } catch (err) {
-      this.#host?.log?.debug?.('自定义农场：图层状态没写出去', { file: this.overlayFile(), err: msg(err) });
+      this.#host?.log?.debug?.('Coo 农场：图层状态没写出去', { file: this.overlayFile(), err: msg(err) });
     }
   }
 
@@ -1841,8 +1860,8 @@ export class FarmWorld {
               repaired++;
             }
           }
-          if (repaired > 0) this.#host?.log?.info?.('自定义农场：修复了 ' + repaired + ' 棵作物的等级（旧版玉米 5/6 bug）');
-          this.#host?.log?.info?.('自定义农场：读到存档', {
+          if (repaired > 0) this.#host?.log?.info?.('Coo 农场：修复了 ' + repaired + ' 棵作物的等级（旧版玉米 5/6 bug）');
+          this.#host?.log?.info?.('Coo 农场：读到存档', {
             file,
             from: parsed.v,
             to: loaded.v,
@@ -1855,14 +1874,14 @@ export class FarmWorld {
           });
           return loaded;
         }
-        this.#host?.log?.warn?.('自定义农场：存档版本不认识，重新开局', { file, v: parsed.v });
+        this.#host?.log?.warn?.('Coo 农场：存档版本不认识，重新开局', { file, v: parsed.v });
       }
     } catch (err) {
       if (err && typeof err === 'object' && err.code !== 'ENOENT') {
-        this.#host?.log?.warn?.('自定义农场：读存档失败，重新开局', { file, err: msg(err) });
+        this.#host?.log?.warn?.('Coo 农场：读存档失败，重新开局', { file, err: msg(err) });
       }
     }
-    this.#host?.log?.info?.('自定义农场：没有可用存档，开新局', { file });
+    this.#host?.log?.info?.('Coo 农场：没有可用存档，开新局', { file });
     return newState(this.now(), this.#cfgAll(), this.random);
   }
 
@@ -1876,7 +1895,7 @@ export class FarmWorld {
     const timer = this.setTimeoutImpl(() => {
       this.#timer = null;
       void this.#serial(() => this.#tick())
-        .catch((err) => this.#host?.log?.warn?.('自定义农场：tick 失败', { err: msg(err) }))
+        .catch((err) => this.#host?.log?.warn?.('Coo 农场：tick 失败', { err: msg(err) }))
         .finally(() => this.#schedule());
     }, this.#tickMs());
     if (timer && typeof timer.unref === 'function') timer.unref();
@@ -1897,13 +1916,13 @@ export class FarmWorld {
       this.#state.lastMessage = '当前金币已初始化';
       try { this.cfg.resetCoinsNow = false; } catch { /* 只读代理 */ }
       this.persistConfig?.({ resetCoinsNow: false });
-      this.#host?.log?.info?.('自定义农场：当前金币已初始化（配置开关）', { coins: this.#state.coins });
+      this.#host?.log?.info?.('Coo 农场：当前金币已初始化（配置开关）', { coins: this.#state.coins });
     }
     this.#syncLayerVisibility();
     const now = this.now();
     const size = applyFarmSize(this.#state, cfg, this.random);
     if (size.changed) {
-      this.#host?.log?.info?.('自定义农场：' + (this.#state.lastMessage || '农田大小调整'), {
+      this.#host?.log?.info?.('Coo 农场：' + (this.#state.lastMessage || '农田大小调整'), {
         from: size.oldCells, to: size.newCells, removed: size.removed, refunded: size.refunded,
         weedsRemoved: size.weedsRemoved, weedsAdded: size.weedsAdded,
       });
@@ -1916,36 +1935,36 @@ export class FarmWorld {
     const animalProducts = this.#tickAnimals(cfg, now, gameDays);
     if (cfg.farmMode === 'auto') {
       try { this.#autoFarm(cfg, result.becameRipe); } catch (err) {
-        this.#host?.log?.warn?.('自定义农场：自动种田失败', { err: msg(err) });
+        this.#host?.log?.warn?.('Coo 农场：自动种田失败', { err: msg(err) });
       }
     }
     if (result.cappedDays > 0) {
       // 关机/睡眠回来：只补算 maxStepDays 天，剩下的不补。否则一次 tick 就能跳几十天、整片田干死。
-      this.#host?.log?.info?.('自定义农场：离线/睡眠的时间已截断', {
+      this.#host?.log?.info?.('Coo 农场：离线/睡眠的时间已截断', {
         skippedGameDays: result.cappedDays,
         maxStepDays: cfg.maxStepDays,
         realMinutesPerDay: cfg.realMinutesPerDay,
       });
     }
     try { await this.#runStateActions(); } catch (err) {
-      this.#host?.log?.warn?.('自定义农场：状态消耗行为失败', { err: msg(err) });
+      this.#host?.log?.warn?.('Coo 农场：状态消耗行为失败', { err: msg(err) });
     }
     try { await this.#pushMoodChanges([...(result.stateChanges ?? []), ...weatherMoodChanges]); } catch (err) {
-      this.#host?.log?.warn?.('自定义农场：心情提醒没送出去', { err: msg(err) });
+      this.#host?.log?.warn?.('Coo 农场：心情提醒没送出去', { err: msg(err) });
     }
     const firstTick = this.#firstTick;
     if (cfg.farmMode === 'merge') {
       const ripeIds = (this.#state.plots ?? []).filter((p) => !p.dead && isRipe(p)).map((p) => p.id);
-      const dryIds = (this.#state.plots ?? []).filter((p) => !p.dead && Number(p.moisture) < 0.15).map((p) => p.id);
+      const dryIds = (this.#state.plots ?? []).filter((p) => !p.dead && Number(p.moisture) < DRY_BELOW).map((p) => p.id);
       if (firstTick || result.becameRipe.length || result.becameDry.length) {
-        try { await this.#pushWork(ripeIds, dryIds); } catch (err) { this.#host?.log?.warn?.('自定义农场：合并提醒没送出去', { err: msg(err) }); }
+        try { await this.#pushWork(ripeIds, dryIds); } catch (err) { this.#host?.log?.warn?.('Coo 农场：合并提醒没送出去', { err: msg(err) }); }
       }
     } else if (cfg.farmMode !== 'auto') {
       if (result.becameRipe.length) {
-        try { await this.#pushRipe(result.becameRipe); } catch (err) { this.#host?.log?.warn?.('自定义农场：成熟提醒没送出去', { err: msg(err) }); }
+        try { await this.#pushRipe(result.becameRipe); } catch (err) { this.#host?.log?.warn?.('Coo 农场：成熟提醒没送出去', { err: msg(err) }); }
       }
       if (result.becameDry.length) {
-        try { await this.#pushDry(result.becameDry); } catch (err) { this.#host?.log?.warn?.('自定义农场：缺水提醒没送出去', { err: msg(err) }); }
+        try { await this.#pushDry(result.becameDry); } catch (err) { this.#host?.log?.warn?.('Coo 农场：缺水提醒没送出去', { err: msg(err) }); }
       }
     }
     this.#firstTick = false;
@@ -1955,9 +1974,9 @@ export class FarmWorld {
           this.#state.inventory[p.item] = (Number(this.#state.inventory[p.item]) || 0) + Math.max(1, Number(p.count) || 1);
           this.#state.drops = (this.#state.drops ?? []).filter((d) => d.id !== p.dropId);
         }
-        this.#host?.log?.info?.('自定义农场：动物产物已自动放进背包', { count: animalProducts.length });
+        this.#host?.log?.info?.('Coo 农场：动物产物已自动放进背包', { count: animalProducts.length });
       } else {
-        try { await this.#pushProducts(animalProducts); } catch (err) { this.#host?.log?.warn?.('自定义农场：动物产物提醒没送出去', { err: msg(err) }); }
+        try { await this.#pushProducts(animalProducts); } catch (err) { this.#host?.log?.warn?.('Coo 农场：动物产物提醒没送出去', { err: msg(err) }); }
       }
     }
     // 枯萎不单独唤醒模型：没有可执行的补救动作，等它下次看 status 就行。
@@ -1965,7 +1984,7 @@ export class FarmWorld {
     // 只有"熟了 / 缺水 / 吃东西"这种真的需要它动的事才推事件。
     if (result.newDay) {
       if (this.#flag('dailyEvent')) {
-        try { await this.#pushDay(); } catch (err) { this.#host?.log?.warn?.('自定义农场：新的一天提醒没送出去', { err: msg(err) }); }
+        try { await this.#pushDay(); } catch (err) { this.#host?.log?.warn?.('Coo 农场：新的一天提醒没送出去', { err: msg(err) }); }
       }
     }
     await this.#save();
@@ -2036,7 +2055,7 @@ export class FarmWorld {
       senderKey: 'cfarm.work',
       origin: 'internal',
       ts: new Date().toISOString(),
-      text: '自定义农场：这一片可以一起处理了：\n' + lines + '\n用 pet_move_to 走到 ' + first.xPct + '% 附近，然后只调用一次 cfarm_quickfarm {x:' + first.x + '}，一次完成收、捡、补种、浇水。',
+      text: 'Coo 农场：这一片可以一起处理了：\n' + lines + '\n用 pet_move_to 走到 ' + first.xPct + '% 附近，然后只调用一次 cfarm_quickfarm {x:' + first.x + '}，一次完成收、捡、补种、浇水。',
       meta: { plots: mine.map((p) => p.id), x: first.x, xPct: first.xPct },
     }, { deliver: true, trigger: 'debounce' });
   }
@@ -2054,7 +2073,7 @@ export class FarmWorld {
       senderKey: 'cfarm.dry',
       origin: 'world',
       ts: new Date().toISOString(),
-      text: '自定义农场：' + mine.length + ' 棵渴了，再不浇就要枯：\n' + list + '\n走到跟前 cfarm_water 就行。',
+      text: 'Coo 农场：' + mine.length + ' 棵渴了，再不浇就要枯：\n' + list + '\n走到跟前 cfarm_water 就行。',
       meta: { plots: mine.map((p) => p.id) },
     }, { deliver: true, trigger: 'debounce' });
   }
@@ -2094,10 +2113,10 @@ export class FarmWorld {
       senderKey: 'cfarm.product',
       origin: 'internal',
       ts: new Date(this.now()).toISOString(),
-      text: '自定义农场：动物产物掉在地上了：' + text + '。走过去 cfarm_stand，再 cfarm_collect 捡进背包。',
+      text: 'Coo 农场：动物产物掉在地上了：' + text + '。走过去 cfarm_stand，再 cfarm_collect 捡进背包。',
       meta: { products: products.map((p) => ({ item: p.item, count: p.count, xPct: Math.round(p.x * 100), animal: p.animalId })) },
     }, { deliver: true, trigger: 'debounce' });
-    host.log?.info?.('自定义农场：动物产物', { count: products.length });
+    host.log?.info?.('Coo 农场：动物产物', { count: products.length });
   }
 
   async #pushRipe(ids) {
@@ -2108,7 +2127,7 @@ export class FarmWorld {
     // 相邻作物常在同一两秒内先后成熟；合并成一条 cfarm.ripe，别让桌宠收到一串。
     this.#ripeTimer = this.setTimeoutImpl(() => {
       this.#ripeTimer = null;
-      void this.#flushRipe().catch((err) => this.#host?.log?.warn?.('自定义农场：成熟提醒没送出去', { err: msg(err) }));
+      void this.#flushRipe().catch((err) => this.#host?.log?.warn?.('Coo 农场：成熟提醒没送出去', { err: msg(err) }));
     }, 1200);
   }
 
@@ -2127,11 +2146,11 @@ export class FarmWorld {
       senderKey: 'cfarm.ripe',
       origin: 'internal',
       ts: new Date(this.now()).toISOString(),
-      text: '自定义农场：' + mine.map((p) => p.id + ' 号' + p.crop + '（' + p.xPct + '%）').join('、') +
+      text: 'Coo 农场：' + mine.map((p) => p.id + ' 号' + p.crop + '（' + p.xPct + '%）').join('、') +
         ' 熟了。走过去 cfarm_stand、cfarm_harvest，收完东西会掉在地上，再 cfarm_collect 捡进背包。',
       meta: { ids, spots: mine.map((p) => ({ id: p.id, xPct: p.xPct })) },
     }, { deliver: true, trigger: 'debounce' });
-    host.log?.info?.('自定义农场：成熟', { ids });
+    host.log?.info?.('Coo 农场：成熟', { ids });
   }
 
   async #pushDay() {
@@ -2145,11 +2164,11 @@ export class FarmWorld {
       senderKey: 'cfarm.day',
       origin: 'internal',
       ts: new Date(this.now()).toISOString(),
-      text: '自定义农场：第 ' + s.day + ' 天，天气' + s.weather + '。' + (s.ripe ? s.ripe + ' 棵能收。' : '') +
+      text: 'Coo 农场：第 ' + s.day + ' 天，天气' + s.weather + '。' + (s.ripe ? s.ripe + ' 棵能收。' : '') +
         (s.drops ? '地上有 ' + s.drops + ' 个掉落物没捡。' : '') + (dry ? dry + ' 棵土干了。' : '') + '背包 ' + s.bagTotal + ' 件。',
       meta: { day: s.day, weather: s.weather, ripe: s.ripe, drops: s.drops, dry },
     }, { deliver: true, trigger: 'debounce' });
-    host.log?.info?.('自定义农场：新的一天', { day: s.day, weather: s.weather });
+    host.log?.info?.('Coo 农场：新的一天', { day: s.day, weather: s.weather });
   }
 
   #serial(task) {
@@ -2165,7 +2184,7 @@ export class FarmWorld {
     const s = this.#state ? summary(this.#state, this.#cfgAll()) : null;
     const started = Boolean(s);
     return {
-      label: '自定义农场',
+      label: 'Coo 农场',
       lamps: [{
         label: '田地',
         state: started ? 'online' : 'offline',
@@ -2479,7 +2498,7 @@ export class FarmWorld {
       {
         name: 'template.json',
         data: Buffer.from(JSON.stringify({
-          format: 'custom-farm-template',
+          format: 'coo-farm-template',
           version: 1,
           createdAt: new Date(this.now()).toISOString(),
         }, null, 2)),
@@ -2522,7 +2541,7 @@ export class FarmWorld {
     if (buf.length > 64 * 1024 * 1024) throw new Error('ZIP 太大了（>64MB）。');
     const entries = readZip(buf);
     const customEntry = entries.find((e) => e.name === 'custom.json' || e.name === 'farm/custom.json');
-    if (!customEntry) throw new Error('ZIP 里没有 custom.json，不像是自定义农场模板。');
+    if (!customEntry) throw new Error('ZIP 里没有 custom.json，不像是 Coo 农场模板。');
     if (customEntry.data.length > 5 * 1024 * 1024) throw new Error('custom.json 太大了。');
     let raw;
     try { raw = JSON.parse(customEntry.data.toString('utf8')); } catch { throw new Error('custom.json 不是有效 JSON。'); }
@@ -2533,7 +2552,7 @@ export class FarmWorld {
     if (meta) {
       try {
         const info = JSON.parse(meta.data.toString('utf8'));
-        if (info?.format && info.format !== 'custom-farm-template') throw new Error('模板格式不匹配：' + info.format);
+        if (info?.format && info.format !== 'coo-farm-template') throw new Error('模板格式不匹配：' + info.format);
       } catch (err) {
         if (/模板格式不匹配/.test(msg(err))) throw err;
       }
@@ -2592,7 +2611,7 @@ export class FarmWorld {
       }
       throw new Error('导入模板失败（已尽量恢复原设置）：' + msg(err));
     }
-    this.#host?.log?.info?.('自定义农场：模板导入完成', { backup: diskBackup?.path ?? null });
+    this.#host?.log?.info?.('Coo 农场：模板导入完成', { backup: diskBackup?.path ?? null });
     return catalog.snapshot();
   }
 
@@ -3295,7 +3314,7 @@ export class FarmWorld {
         try { process.kill(pid); killed.push(pid); } catch { }
       }
     } catch { }
-    this.#host?.log?.info?.('自定义农场：正在停止桌面图层' + (reason ? '（' + reason + '）' : ''));
+    this.#host?.log?.info?.('Coo 农场：正在停止桌面图层' + (reason ? '（' + reason + '）' : ''));
     // 等进程真正退出：mac 上 SIGTERM 需要时间，不等的话旧窗口会残留，
     // 新实例会被 Electron 的 single instance lock 挡掉。
     const deadline = Date.now() + 2000;
@@ -3421,7 +3440,7 @@ export class FarmWorld {
       }
     } catch (err) {
       // 枚举失败只能退回「按 pid 文件停」，此时可能有图层残留 —— 必须留下痕迹，否则查不到原因。
-      this.#host?.log?.warn?.('自定义农场：枚举桌面图层进程失败（本次只按 pid 文件停止，可能有残留图层）', { err: msg(err) });
+      this.#host?.log?.warn?.('Coo 农场：枚举桌面图层进程失败（本次只按 pid 文件停止，可能有残留图层）', { err: msg(err) });
       return found;
     }
     return found;
@@ -3429,9 +3448,11 @@ export class FarmWorld {
 
   /** 找到已装上、但二进制可能还没下载的 electron npm 包目录。 */
   #electronPkgDir(paths) {
+    // 主人手动指定的包目录 → 就只看那个包。候选侧（#electronCandidates）已经排他，
+    // 这里必须一致：否则指定的目录无效时会静默 fallback 到别处的 electron 去跑 install.js，
+    // 往 pnpm store 里解压几百 MB，主人在设置里根本看不到发生了什么。
+    const pinned = String(this.cfg?.electronPkgDir ?? '').trim();
     const dirs = [
-      // 主人手动指定的包目录优先：electron 装在别处时（以及测试注入假包）都靠它。
-      ...(String(this.cfg?.electronPkgDir ?? '').trim() ? [String(this.cfg.electronPkgDir).trim()] : []),
       join(EXTENSION_DIR, 'node_modules', 'electron'),
       join(paths.home, 'node_modules', 'electron'),
       join(paths.electronDir, 'node_modules', 'electron'),
@@ -3439,12 +3460,8 @@ export class FarmWorld {
     // npm 市场安装（pnpm isolated）时依赖在扩展包目录的上一层，必须上溯才找得到。
     const up = findElectronPkgDir(EXTENSION_DIR);
     if (up) dirs.push(up);
-    for (const dir of dirs) {
-      try {
-        if (existsSync(join(dir, 'install.js')) && existsSync(join(dir, 'package.json'))) return dir;
-      } catch { /* 读不到就跳过 */ }
-    }
-    return null;
+    // 指定了就只看那个包（无效就是无效，不去别处找）；没指定才按顺序自动发现。
+    return pickElectronPkgDir(pinned, dirs);
   }
 
   /** Electron 下载缓存目录（@electron/get 的默认位置；可用配置或 ELECTRON_CACHE 覆盖）。 */
@@ -3501,7 +3518,7 @@ export class FarmWorld {
     };
     try { this.#electronInstallChild?.kill('SIGTERM'); } catch { /* 已经退出 */ }
     this.#electronInstallChild = null;
-    this.#host?.log?.warn?.('自定义农场：Electron 运行时下载长时间没有进展，已停止（冷却期后自动重试）', { minutes: mins });
+    this.#host?.log?.warn?.('Coo 农场：Electron 运行时下载长时间没有进展，已停止（冷却期后自动重试）', { minutes: mins });
   }
 
   /** 给主人看的下载进度文案。 */
@@ -3579,14 +3596,14 @@ export class FarmWorld {
         } else if (this.#electronInstall.state !== 'failed') {
           this.#electronInstall = { state: 'failed', at: this.now(), message: '下载失败（退出码 ' + code + '），日志：' + logFile };
         }
-        this.#host?.log?.[ok ? 'info' : 'warn']?.('自定义农场：Electron 运行时' + (ok ? '下载完成' : '下载失败'), { log: logFile });
+        this.#host?.log?.[ok ? 'info' : 'warn']?.('Coo 农场：Electron 运行时' + (ok ? '下载完成' : '下载失败'), { log: logFile });
         try { child.stdout?.unref?.(); child.stderr?.unref?.(); } catch { }
       });
       child.on('error', (err) => {
         this.#electronInstall = { state: 'failed', at: this.now(), message: msg(err) };
       });
       child.unref();
-      this.#host?.log?.info?.('自定义农场：正在下载 Electron 运行时（约 100MB，下完自动启动图层）', { log: logFile });
+      this.#host?.log?.info?.('Coo 农场：正在下载 Electron 运行时（约 100MB，下完自动启动图层）', { log: logFile });
       return true;
     } catch (err) {
       this.#electronInstall = { state: 'failed', at: Date.now(), message: msg(err) };
@@ -3619,10 +3636,10 @@ export class FarmWorld {
       this.#layerChild = child;
       this.#layerAt = Date.now();
       this.#electronLaunchAt = Date.now();
-      this.#host?.log?.info?.('自定义农场：已拉起 Electron overlay（等待就绪）', { electron: exe });
+      this.#host?.log?.info?.('Coo 农场：已拉起 Electron overlay（等待就绪）', { electron: exe });
       return true;
     } catch (err) {
-      this.#host?.log?.warn?.('自定义农场：Electron overlay 没起来', { err: msg(err) });
+      this.#host?.log?.warn?.('Coo 农场：Electron overlay 没起来', { err: msg(err) });
       return false;
     }
   }
@@ -3636,7 +3653,7 @@ export class FarmWorld {
     const engine = this.#engine();
     const exe = this.#electronExe(paths);
     if (engine === 'electron' && !exe) {
-      this.#host?.log?.warn?.('自定义农场：选择 Electron 图层，但没有找到 electron.exe');
+      this.#host?.log?.warn?.('Coo 农场：选择 Electron 图层，但没有找到 electron.exe');
     }
     if (this.#electronReady(paths)) {
       if (this.#electronPidAlive()) { this.#electronEverReady = true; return; }
@@ -3650,7 +3667,7 @@ export class FarmWorld {
       return;
     }
     const downloading = this.#ensureElectronRuntime(paths);
-    this.#host?.log?.warn?.('自定义农场：没有可用的 Electron 运行时，桌面图层暂不启动' + (downloading ? '（已在后台下载约 100MB，下完自动启动）' : ''));
+    this.#host?.log?.warn?.('Coo 农场：没有可用的 Electron 运行时，桌面图层暂不启动' + (downloading ? '（已在后台下载约 100MB，下完自动启动）' : ''));
   }
 
   /** 第一次启用时自动做一次环境自检；有问题就让桌宠给主人发一条提示。 */
@@ -3660,7 +3677,7 @@ export class FarmWorld {
     this.#state.envCheckedAt = new Date(this.now()).toISOString();
     this.#state.envLastCheck = { ok: check.ok, engine: check.engine, message: check.message, at: this.#state.envCheckedAt };
     if (!check.ok) {
-      const text = '自定义农场环境自检发现问题：\n' + check.message +
+      const text = 'Coo 农场环境自检发现问题：\n' + check.message +
         '\n请把这个问题告诉主人：打开 Coopanion 设置 → 游戏配置 → 环境自检，按提示指定备用 Electron 或用托管 runtime。';
       try {
         this.#host?.pushEvent?.({
@@ -3673,7 +3690,7 @@ export class FarmWorld {
           meta: { env: check },
         }, { deliver: true, trigger: 'debounce' });
       } catch (err) {
-        this.#host?.log?.warn?.('自定义农场：环境问题提醒没送出去', { err: msg(err) });
+        this.#host?.log?.warn?.('Coo 农场：环境问题提醒没送出去', { err: msg(err) });
       }
     }
     try { await this.#save(); } catch { /* 下次启动再说 */ }
@@ -3751,7 +3768,7 @@ export class FarmWorld {
     }
     this.#state.lastMessage = done.map((d) => d.text).join('；');
     await this.#save().catch(() => {});
-    for (const d of done) if (d.ok) this.#host?.log?.info?.('自定义农场：' + d.text);
+    for (const d of done) if (d.ok) this.#host?.log?.info?.('Coo 农场：' + d.text);
   }
 
   async #applyCommand(cmd, cfg) {
@@ -3789,11 +3806,49 @@ export class FarmWorld {
     return { ok: false, text: '不认识的命令：' + kind };
   }
 
+  /**
+   * 老版本的 world id 是 `farm`，配置在 `worlds.farm` 段。改成 `coo-farm` 之后宿主按新 id 取段
+   * （`world.ts` 的 `section()`），老设置（农田缩放、显示器、Electron 路径…）会全部退回默认值。
+   * 这里把它们一次性搬过来。
+   *
+   * 只搬配置，**不动存档**：存档目录名 `data/farm/` 是本文件里硬编码的子目录名，与 world id 无关。
+   * 用标记文件保证只迁一次 —— 否则用户把某项改回默认值后，会被老段的值又覆盖回去。
+   */
+  #migrateLegacyWorldConfig() {
+    if (this.id !== 'coo-farm') return;
+    const marker = join(this.dataDir, 'farm', '.id-migrated-from-farm');
+    if (existsSync(marker)) return;
+    const file = join(this.botDir, 'config.json');
+    // 还没有部署配置就没有老段可迁：静默返回，别当故障报（单测/预装环境都是这种形态）。
+    if (!existsSync(file)) return;
+    try {
+      const raw = JSON.parse(readFileSync(file, 'utf8'));
+      const legacy = raw?.worlds?.farm;
+      if (legacy && typeof legacy === 'object' && !Array.isArray(legacy)) {
+        const patch = {};
+        for (const [key, value] of Object.entries(legacy)) {
+          if (key === 'enabled') continue;   // 启用开关归宿主管，不替用户改
+          if (!(key in DEFAULTS)) continue;  // 老段里的未知键不带过去
+          patch[key] = value;
+        }
+        if (Object.keys(patch).length) {
+          this.persistConfig?.(patch);
+          this.#host?.log?.info?.('Coo 农场：老 worlds.farm 配置已迁到 worlds.coo-farm', { keys: Object.keys(patch).join(',') });
+        }
+      }
+      mkdirSync(join(this.dataDir, 'farm'), { recursive: true });
+      writeFileSync(marker, new Date().toISOString(), 'utf8');
+    } catch (err) {
+      this.#host?.log?.warn?.('Coo 农场：老配置迁移没成功（设置会退回默认值）', { err: msg(err) });
+    }
+  }
+
   // ------------------------------------------------------------------ 生命周期
   async start(host) {
     if (this.#started) return;
     this.#host = host;
     try {
+      this.#migrateLegacyWorldConfig();
       this.#prepareInstallHome();
       if (this.#homeChanged) {
         if (this.#previousHome) await this.#stopLayers('安装路径迁移', this.#previousHome);
@@ -3803,7 +3858,7 @@ export class FarmWorld {
       try {
         this.#catalog.load();
       } catch (err) {
-        host?.log?.warn?.('自定义农场：自定义目录读不出来，先用默认作物/杂草', { err: msg(err) });
+        host?.log?.warn?.('Coo 农场：自定义目录读不出来，先用默认作物/杂草', { err: msg(err) });
       }
       this.#state = await this.#loadOrInit();
       this.#pruneRemovedCrops();
@@ -3825,7 +3880,7 @@ export class FarmWorld {
         if (!(this.#state.nextAnimalId > 0)) this.#state.nextAnimalId = 1;
         const size = applyFarmSize(this.#state, cfg, () => Math.random());
         if (size.changed) {
-          host?.log?.info?.('自定义农场：' + (this.#state.lastMessage || '农田大小调整'), {
+          host?.log?.info?.('Coo 农场：' + (this.#state.lastMessage || '农田大小调整'), {
             from: size.oldCells, to: size.newCells, removed: size.removed, refunded: size.refunded,
             weedsRemoved: size.weedsRemoved, weedsAdded: size.weedsAdded,
           });
@@ -3833,7 +3888,7 @@ export class FarmWorld {
         seedWeeds(this.#state, cfg, () => Math.random());
         const init = advance(this.#state, this.now(), cfg, () => 0);
         if (init.cappedDays > 0) {
-          host?.log?.info?.('自定义农场：离线/睡眠的时间已截断', {
+          host?.log?.info?.('Coo 农场：离线/睡眠的时间已截断', {
             skippedGameDays: init.cappedDays,
             maxStepDays: cfg.maxStepDays,
             realMinutesPerDay: cfg.realMinutesPerDay,
@@ -3842,7 +3897,7 @@ export class FarmWorld {
         await this.#runStateActions();
         await this.#save();
       } catch (err) {
-        host?.log?.error?.('自定义农场：启动初始化失败（已忽略，继续用空田跑）', { err: msg(err) });
+        host?.log?.error?.('Coo 农场：启动初始化失败（已忽略，继续用空田跑）', { err: msg(err) });
       }
       this.#started = true;
       this.#firstTick = true;
@@ -3861,7 +3916,7 @@ export class FarmWorld {
       // 不做周期巡检：巡检会触发"杀掉再起"，和正在启动的进程互相打断（这就是之前反复缺层的原因）
       if (typeof this.#cmdTimer?.unref === 'function') this.#cmdTimer.unref();
       const s = summary(this.#state, cfg);
-      host?.log?.info?.('自定义农场已就绪', {
+      host?.log?.info?.('Coo 农场已就绪', {
         day: s.day,
         clock: s.clock,
         plants: s.planted,
@@ -3888,7 +3943,7 @@ export class FarmWorld {
     }
     await this.#queue;
     await this.#save();
-    // 桌宠 App 退出 / 禁用自定义农场时，图层也跟着退（正常退出的快路径；
+    // 桌宠 App 退出 / 禁用 Coo 农场时，图层也跟着退（正常退出的快路径；
     // 崩溃退出时靠 Electron 图层自身退出）
     await this.#stopLayers('World 停止').catch(() => {});
     this.#state = null;

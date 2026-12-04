@@ -1,9 +1,9 @@
 /**
  * npm pack 前置：把项目根目录下与扩展同级的 overlay / overlay-electron / assets
- * 复制进 custom-farm 包内，让安装后的扩展自带图层和素材。
+ * 复制进 coo-farm 包内，让安装后的扩展自带图层和素材。
  *
  * 仓库里这三块放在项目根目录，方便本地开发；只有打包时临时复制，
- * postpack 再清掉，避免在 custom-farm/ 里出现第二份长期副本。
+ * postpack 再清掉，避免在 coo-farm/ 里出现第二份长期副本。
  */
 import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -30,4 +30,4 @@ for (const name of dirs) {
     },
   });
 }
-console.log('pack-prepare: copied overlay-electron, assets into custom-farm/');
+console.log('pack-prepare: copied overlay-electron, assets into coo-farm/');

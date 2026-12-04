@@ -1,12 +1,13 @@
 import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { existsSync } from 'node:fs';
 import { FarmCatalog } from '../src/catalog.js';
 import { DEFAULTS } from '../src/farm.js';
 import { buildZip } from '../src/zip.js';
 
-const root = new URL('..', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
+const root = fileURLToPath(new URL('..', import.meta.url));
 const spritesDir = join(root, '..', 'assets', 'sprites');
 const outDir = join(root, 'templates');
 const work = await mkdtemp(join(tmpdir(), 'cfarm-template-'));
@@ -31,7 +32,7 @@ const collect = (v) => {
 };
 collect(JSON.parse(custom.toString('utf8')));
 const entries = [
-  { name: 'template.json', data: Buffer.from(JSON.stringify({ format:'custom-farm-template', version:1, name:'田园农场', builtAt:new Date().toISOString() }, null, 2)) },
+  { name: 'template.json', data: Buffer.from(JSON.stringify({ format:'coo-farm-template', version:1, name:'田园农场', builtAt:new Date().toISOString() }, null, 2)) },
   { name: 'custom.json', data: custom },
   { name: 'world.json', data: Buffer.from(JSON.stringify(world, null, 2)) },
   { name: 'env-prompt.md', data: env },

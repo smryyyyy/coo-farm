@@ -12,19 +12,22 @@
  *   M4 Electron 运行时下载失败后有冷却期，不会每个 tick 重下一次约 100MB
  *   M7 Electron 运行时没解压完整时不拉起图层（framework 符号链接链必须完整）
  *   M8 图层 Electron 用独立的 userData 目录（不和别的 Electron 应用抢单实例锁）
+ *   M9 作物头顶的水滴只给缺水的作物，且阈值只有后端一处（图层只读 thirsty，不再各判各的）
+ *   M10 指定的 electron 包目录是排他的（无效就不去别处自动发现，免得静默下 100MB）
  *
  * 手法：把 cfg.electronPath 指到一个「假 electron」可执行文件上，接管整条
  * 启动链路（world → launch.js → 假 electron），假 electron 把收到的 argv 记到文件里供断言。
  * 真实 Electron / 真实安装目录 / 真实数据库一概不碰。
  */
-import { existsSync, readFileSync, writeFileSync, mkdirSync, mkdtempSync, chmodSync, copyFileSync, rmSync, realpathSync, symlinkSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync, mkdtempSync, chmodSync, copyFileSync, rmSync, realpathSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn, execFileSync } from 'node:child_process';
 
 import { FarmWorld } from '../src/index.js';
-import { electronRuntimeComplete, findElectronPkgDir } from '../src/world.js';
+import { electronRuntimeComplete, findElectronPkgDir, pickElectronPkgDir } from '../src/world.js';
+import { DRY_BELOW, advance, newState, overlayView } from '../src/farm.js';
 
 /** 仓库根目录（overlay-electron/main.js、launch.js 的真身都在这）。 */
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
@@ -199,7 +202,7 @@ function makeHost(logs) {
 function setupCase(name) {
   const dir = join(tmpRoot, name);
   const dataDir = join(dir, 'data');
-  const home = join(dataDir, 'custom-farm');
+  const home = join(dataDir, 'coo-farm');
   mkdirSync(dataDir, { recursive: true });
   return {
     dir,
@@ -698,8 +701,8 @@ async function testM4() {
  */
 async function testM5() {
   const c = setupCase('m5');
-  const pnpmRoot = join(c.dir, '.pnpm', '@lily-cooperative+custom-farm@1.0.0', 'node_modules');
-  const pkgDir = join(pnpmRoot, '@lily-cooperative', 'custom-farm');
+  const pnpmRoot = join(c.dir, '.pnpm', '@acme+coo-farm@1.0.0', 'node_modules');
+  const pkgDir = join(pnpmRoot, '@acme', 'coo-farm');
   const depDir = join(pnpmRoot, 'electron');
   mkdirSync(join(pkgDir, 'node_modules'), { recursive: true });   // 包内 node_modules：空的
   mkdirSync(depDir, { recursive: true });
@@ -854,10 +857,16 @@ async function testM7() {
       electronPkgDir: pkgDir,
     });
     const world = makeWorld(cfg, c, logs);
+    resetFakeEnv(c.record, { delayMs: 0 });
     try {
       await world.start(makeHost(logs));
       await sleep(2500);   // 等两个 tick
-      check('M7 运行时没解压完整时图层不启动', !existsSync(c.pidFile), 'pid 文件=' + c.pidFile);
+      // 判据用「假 electron 有没有被调用」，不用「pid 文件没出现」：
+      // 假 electron 是断链包里那个受控的主二进制 —— 判定失效时它会被启动并留下调用记录，
+      // 判定生效时它根本不该被碰。这条与环境无关（不依赖真实 electron 在不在）。
+      const recs = readRecords(c.record);
+      check('M7 运行时没解压完整时图层不启动（假 electron 没被调用）', recs.length === 0,
+        '调用记录=' + recs.length + ' pid 文件存在=' + existsSync(c.pidFile));
     } finally {
       await stopWorld(world);
       killStrays();
@@ -878,8 +887,9 @@ async function testM7() {
     const world = makeWorld(cfg, c, logs);
     try {
       await world.start(makeHost(logs));
-      const started = await waitFor(() => existsSync(c.pidFile), 8000);
-      check('M7 运行时完整后图层能启动', started, 'pid 文件=' + c.pidFile);
+      const started = await waitFor(() => readRecords(c.record).length > 0, 8000);
+      check('M7 运行时完整后图层能启动', started,
+        '调用记录=' + readRecords(c.record).length + ' pid 文件=' + c.pidFile);
     } finally {
       await stopWorld(world);
       killStrays();
@@ -931,7 +941,14 @@ async function testM8() {
   child.stderr.on('data', (d) => { stderr += String(d); });
   child.on('exit', (code, signal) => { exited = { code, signal }; });
 
-  await sleep(1200);
+  // 等「已申请单实例锁」这个可观测信号（main.js 同步执行到 lock 是最后一步），
+  // 而不是固定 sleep —— 慢机器上固定 sleep 会假绿。
+  const reachedLock = await waitFor(
+    () => existsSync(callsFile) && readFileSync(callsFile, 'utf8').includes('requestSingleInstanceLock'),
+    8000,
+  );
+  check('M8 图层跑到了申请单实例锁这一步', reachedLock, callsFile);
+  await sleep(100);
 
   const calls = existsSync(callsFile)
     ? readFileSync(callsFile, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
@@ -956,6 +973,136 @@ async function testM8() {
   await sleep(100);
 }
 
+// ---------------------------------------------------------------- M9
+/**
+ * M9：作物头顶的水滴提示只给缺水的作物，而且要用满素材帧数。
+ *
+ * 真实事故（2026-12-03 主人实跑发现）：农田缩放调到 2 倍后，24 棵土豆头顶的水滴
+ * 被抬到画面很高处，横贯桌面看着像「一直在下小雨点」。根因是判定条件写反了 ——
+ * `if (p.dead || Number(p.water) < 0.9) continue;` 跳过的是**缺水**的作物，
+ * 于是水浇足的作物反而一直挂着循环下落的水滴。
+ *
+ * 帧数别数错：素材 water_drip1~4_*.png 是**每个 stage 各 21 帧**（00–20），
+ * 4 个 stage 合计 84 张 —— 84 是总数，不是每 stage 的帧数，代码里的 % 21 本来就是对的。
+ *
+ * 断言：判定函数从**真实源码**里取出来直接执行（不是文本匹配）：
+ * 满水不挂、缺水挂、枯萎不挂；渲染帧数与素材实际帧数一致；绘制处确实调用了它。
+ */
+async function testM9() {
+  const src = readFileSync(join(OVERLAY_SRC, 'renderer.js'), 'utf8');
+
+  // 从真实源码里取出判定函数来执行
+  const m = /function dripVisible\([^)]*\)\s*\{([\s\S]*?)\n\}/.exec(src);
+  let dripVisible = null;
+  if (m) {
+    try { dripVisible = new Function('plot', m[1]); } catch { dripVisible = null; }
+  }
+  check('M9 能从真实源码取出水滴判定函数', typeof dripVisible === 'function',
+    m ? m[1].slice(0, 120) : '没找到 dripVisible');
+  if (typeof dripVisible === 'function') {
+    check('M9 后端说渴的作物挂水滴', dripVisible({ thirsty: true, dead: false }) === true, 'thirsty=true');
+    check('M9 后端说没渴的作物不挂水滴', dripVisible({ thirsty: false, dead: false }) === false, 'thirsty=false');
+    check('M9 枯萎的作物不挂水滴', dripVisible({ thirsty: true, dead: true }) === false, 'dead=true');
+    check('M9 老 state.json（没有 thirsty 字段）不挂水滴', dripVisible({ water: 0.1, dead: false }) === false, 'water=0.1 无 thirsty');
+    // 阈值只许在后端：图层要是自己又比一次水分，两套口径迟早又对不上（buger 报过的 H2）
+    const body = m[1];
+    const selfCompare = /\bwater\b/.test(body) || /<\s*0?\.\d/.test(body);
+    check('M9 图层判定里没有任何水分阈值', selfCompare === false, selfCompare ? '函数体里还在比水分：' + body.slice(0, 120) : '只读 thirsty');
+  }
+
+  // 后端真跑：thirsty 必须和 DRY_BELOW 同口径，枯萎的不算
+  {
+    const mk = (id, moisture, dead = false) => ({
+      id, crop: 'potato', x: 0.5, level: 0, growth: 0, moisture, harvests: 0,
+      drySince: null, dryNotified: false, dead, ripeNotified: false,
+    });
+    // 绝对值锚定（不用 DRY_BELOW ± x 相对构造 —— 那样阈值被改大改小断言会自己跟着变，抓不到漂移）。
+    // 缺水线现在是 0.15：0.2 还不算渴、0.1 才算渴。**要改这条线，这里和 farm.js 的 DRY_BELOW 一起改。**
+    const st = newState(1000, {}, () => 0.5);
+    st.plots = [mk(1, 1), mk(2, 0.2), mk(3, 0.1), mk(4, 0, true)];
+    const got = overlayView(st).plots.map((p) => p.thirsty);
+    check('M9 后端 thirsty 只在跌破缺水线时为真', JSON.stringify(got) === '[false,false,true,false]',
+      'moisture=[1,0.2,0.1,0(枯)] → ' + JSON.stringify(got));
+
+    // 缺水事件和 thirsty 必须同源：同一个 plot，跌破才推事件；没跌破的既不推事件也不渴
+    const st2 = newState(1000, {}, () => 0.5);
+    st2.plots = [mk(11, 0.16), mk(12, 0.5), mk(13, 1)];
+    st2.lastTickMs = 1000;
+    const dayMs = 60 * 60 * 1000; // 默认 60 真实分钟 = 1 游戏日，蒸发 0.15
+    const res = advance(st2, 1000 + dayMs, undefined, () => 0.5);
+    const thirsty2 = overlayView(st2).plots.map((p) => p.thirsty);
+    check('M9 缺水事件与 thirsty 共用同一个阈值',
+      res.becameDry.includes(11) && !res.becameDry.includes(12) && !res.becameDry.includes(13) &&
+      thirsty2[0] === true && thirsty2[1] === false && thirsty2[2] === false,
+      '一天后 moisture=[0.01,0.35,0.85] becameDry=' + JSON.stringify(res.becameDry) + ' thirsty=' + thirsty2.join(','));
+  }
+
+  // 源码层面：水分阈值字面量只许出现一次（DRY_BELOW 的定义处）
+  {
+    const farmSrc = readFileSync(join(PACKAGE_DIR, 'src', 'farm.js'), 'utf8');
+    const worldSrc = readFileSync(join(PACKAGE_DIR, 'src', 'world.js'), 'utf8');
+    const literal = /moisture\s*<\s*0?\.\d+/g;
+    const hits = (farmSrc.match(literal) || []).length + (worldSrc.match(literal) || []).length;
+    const defs = (farmSrc.match(/export const DRY_BELOW = 0?\.\d+;/) || []).length;
+    const uses = (farmSrc.match(/DRY_BELOW/g) || []).length + (worldSrc.match(/DRY_BELOW/g) || []).length;
+    check('M9 水分阈值字面量全仓库只剩 DRY_BELOW 一处', hits === 0 && defs === 1 && uses >= 4,
+      '字面量比较=' + hits + ' 定义=' + defs + ' 引用=' + uses);
+  }
+
+  // 帧数：代码里的模数要跟素材**单个 stage** 的实际帧数一致（4 个 stage 各 21 帧，别数成 84）
+  const sprites = join(REPO_ROOT, 'assets', 'sprites');
+  const perStage = [1, 2, 3, 4].map((n) =>
+    readdirSync(sprites).filter((f) => new RegExp('^water_drip' + n + '_\\d+\\.png$').test(f)).length);
+  const cm = /const DRIP_FRAMES = (\d+);/.exec(src);
+  check('M9 水滴帧数与素材实际帧数一致', Boolean(cm) && Number(cm[1]) === perStage[0],
+    '代码=' + (cm ? cm[1] : '(没有)') + ' 素材每 stage=' + perStage.join('/'));
+  check('M9 四个 stage 的水滴帧数一致', new Set(perStage).size === 1, '各 stage=' + perStage.join('/'));
+
+  // 绘制处确实用了判定函数（防止「定义了却没改绘制逻辑」）
+  const used = /if \(!dripVisible\(p\)\) continue;/.test(src);
+  check('M9 绘制处改用 dripVisible 判定', used, used ? '已改' : '绘制处仍是旧条件');
+}
+
+// ---------------------------------------------------------------- M10
+/**
+ * M10：主人指定的 electron 包目录必须是排他的 —— 指定无效就返回 null，绝不去别处自动发现。
+ *
+ * buger 复核发现（2026-12-04）：候选侧（#electronCandidates）已经排他，但下载侧
+ * （#electronPkgDir）只做了「优先」没做「排他」→ 主人的指定目录无效时会静默 fallback
+ * 到别处的 electron 去跑 install.js，往 pnpm store 里解压几百 MB，主人毫不知情。
+ *
+ * 断言（纯函数，环境无关、零真下载风险）：指定有效就用它；指定不存在 / 不是 electron 包
+ * 就返回 null（**不**去 dirs 里找）；没指定才按 dirs 顺序自动发现。
+ */
+async function testM10() {
+  const c = setupCase('m10');
+  const good = join(c.dir, 'good-electron');
+  mkdirSync(good, { recursive: true });
+  writeFileSync(join(good, 'package.json'), JSON.stringify({ name: 'electron', version: '44.12.0' }), 'utf8');
+  writeFileSync(join(good, 'install.js'), '// fake\n', 'utf8');
+
+  const notElectron = join(c.dir, 'not-electron');
+  mkdirSync(notElectron, { recursive: true });
+  writeFileSync(join(notElectron, 'package.json'), JSON.stringify({ name: 'not-electron' }), 'utf8');
+  writeFileSync(join(notElectron, 'install.js'), '// x\n', 'utf8');
+
+  const fallback = join(c.dir, 'fallback-electron');
+  mkdirSync(fallback, { recursive: true });
+  writeFileSync(join(fallback, 'package.json'), JSON.stringify({ name: 'electron' }), 'utf8');
+  writeFileSync(join(fallback, 'install.js'), '// x\n', 'utf8');
+
+  const picked = pickElectronPkgDir(good, [fallback]);
+  check('M10 指定了有效的包目录就用它', picked === good, '得到=' + picked);
+  const missing = pickElectronPkgDir(join(c.dir, 'no-such-dir'), [fallback]);
+  check('M10 指定的包目录不存在就返回 null（不去别处找）', missing === null, '得到=' + missing);
+  const wrong = pickElectronPkgDir(notElectron, [fallback]);
+  check('M10 指定的目录不是 electron 包就返回 null', wrong === null, '得到=' + wrong);
+  const auto = pickElectronPkgDir('', [notElectron, fallback]);
+  check('M10 没指定时按顺序自动发现', auto === fallback, '得到=' + auto);
+  const none = pickElectronPkgDir('', [notElectron]);
+  check('M10 都没找到时返回 null', none === null, '得到=' + none);
+}
+
 // ---------------------------------------------------------------- 跑
 try {
   await testH1();
@@ -970,6 +1117,8 @@ try {
   await testM6();
   await testM7();
   await testM8();
+  await testM9();
+  await testM10();
 } finally {
   for (const key of ['FAKE_ELECTRON_RECORD', 'FAKE_ELECTRON_DELAY_MS', 'FAKE_ELECTRON_EXIT_CODE', 'FAKE_ELECTRON_KEEP_ALIVE', 'FAKE_ELECTRON_NO_PID']) {
     delete process.env[key];

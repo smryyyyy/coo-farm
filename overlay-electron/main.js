@@ -25,7 +25,12 @@ const userDataDir = path.join(path.dirname(statePath), 'electron-userdata');
 try {
   fs.mkdirSync(userDataDir, { recursive: true });
   app.setPath('userData', userDataDir);
-} catch { /* 建不出来就退回默认目录，不让图层整个起不来 */ }
+} catch {
+  // 建不出来就退回默认目录，不让图层整个起不来 —— 但必须留下痕迹：
+  // 默认目录是所有 Electron 应用共用的，single instance lock 会跟别人抢，
+  // 正是这里要修的问题；静默退回等于这个 bug 原地复发且完全查不到。
+  try { console.error('[electron] 无法设置独立 userData 目录（' + userDataDir + '），将退回默认目录（可能被其它 Electron 应用抢单实例锁）'); } catch { }
+}
 const assetsDir = path.resolve(arg('assets-dir', path.join(__dirname, '..', 'assets', 'sprites')));
 const logPath = arg('log', '');
 const pidPath = arg('pid', '');

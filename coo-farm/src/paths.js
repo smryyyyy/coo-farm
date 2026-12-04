@@ -1,7 +1,7 @@
 /**
  * 路径解析：home 目录里放 overlay-electron / assets；图层状态文件仍在 overlay/runtime/ 下。
  *
- * 默认 home 是 <dataDir>/custom-farm；扩展从 npm 安装时，包内也自带这三个目录，
+ * 默认 home 是 <dataDir>/coo-farm；扩展从 npm 安装时，包内也自带这三个目录，
  * 首次启动会把它们复制过去。之后在「游戏配置 → 安装」里改路径，World 会把 home
  * 搬到新位置并重启桌面图层。
  */
@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 const SRC_DIR = dirname(fileURLToPath(import.meta.url));
 export const EXTENSION_DIR = resolve(SRC_DIR, '..');
 
-export const HOME_NAME = 'custom-farm';
+export const HOME_NAME = 'coo-farm';
 
 /** 一个目录是否已经有可用的桌面图层和素材。 */
 export function looksLikeHome(dir) {
@@ -20,7 +20,7 @@ export function looksLikeHome(dir) {
   return existsSync(join(dir, 'overlay-electron', 'main.js')) && existsSync(join(dir, 'assets', 'sprites'));
 }
 
-/** 默认 home：Coopanion 数据目录下的 custom-farm。 */
+/** 默认 home：Coopanion 数据目录下的 coo-farm。 */
 export function defaultHome(dataDir) {
   return join(dataDir, HOME_NAME);
 }

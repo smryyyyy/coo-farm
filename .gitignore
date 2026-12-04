@@ -17,14 +17,14 @@ node_modules/
 Thumbs.db
 desktop.ini
 
-custom-farm/assets/
+coo-farm/assets/
 
 overlay-electron/node_modules/
 overlay-electron/runtime/
 
 # 生成文档 / 本地归档 / 旧打包产物
 docs/
-custom-farm/*.tgz
+coo-farm/*.tgz
 
 # 临时调试产物
 _edge_profile*/

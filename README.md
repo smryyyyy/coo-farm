@@ -68,7 +68,7 @@ mkdir -p ~/Library/Application\ Support/Coopanion/extensions
 cd ~/Library/Application\ Support/Coopanion/extensions
 printf '{\n  "name": "cortico-extensions",\n  "private": true,\n  "dependencies": {}\n}\n' > package.json
 touch pnpm-workspace.yaml
-pnpm add --config.strict-dep-builds=false "link:/绝对路径/到/custom-farm"
+pnpm add --config.strict-dep-builds=false "link:/绝对路径/到/coo-farm"
 ```
 
 装完重启进程（改完扩展代码也要重启才生效）：
@@ -99,7 +99,7 @@ Invoke-RestMethod -Method Post http://127.0.0.1:17788/api/worlds/restart
 - **环境自检**：页面顶部检查 Electron 运行时；显示「缺少 Electron 运行时」；**下载中会显示已下载多少 MB（进度从 Electron 的下载缓存实时量出来），长时间没有新进展会被判定为卡住、自动停止并在冷却期后重试**；第一次启用缺运行时会推一次事件让桌宠转告主人。
 - **性能**：图层节流可选「不节流（默认）/ 自动 / 节流」；改完自动重启图层，默认不节流保证收获动画跟手。
 - Electron 是运行时依赖（`electron@^44.4.4`，与桌宠同版本）：Electron 44 的 npm 包**不会随安装下载二进制**（包内没有 postinstall），扩展会在检测到「包装上了但没有二进制」时后台执行它的 `install.js` 下载对应平台版本（约 100MB，默认走国内镜像 `npmmirror`，日志见安装目录 `electron-install.log`）；命中桌宠已下载的 Electron 或托管 runtime（逐级上溯找 `runtimes/electron`）时零下载。落地方式见仓库根 `MACOS-移植方案.md`。
-- **安装路径**：默认 `<Coopanion 数据目录>\custom-farm`；修改后自动停图层、搬目录、重启。
+- **安装路径**：默认 `<Coopanion 数据目录>\coo-farm`；修改后自动停图层、搬目录、重启。
 - **显示器**：「自动」用主屏，或从下拉选任意一块屏幕；Electron 图层约 1 秒内移动过去。
 - **备份存档**：把 `state.json` 和 `custom.json` 复制到 `data\farm\backups\backup-时间\`；「读取存档」只恢复 state.json，若里面有当前设置中不存在的物品/动物会警告并拒绝读取。
 - **重置一切**：先自动备份，再清空存档和全部自定义设置，World 自动重启；安装路径和上传的 PNG 不会被删。
@@ -118,7 +118,7 @@ Invoke-RestMethod -Method Post http://127.0.0.1:17788/api/worlds/restart
 
 | 路径 | 作用 |
 |---|---|
-| `custom-farm/` | 扩展本体：`src/` 逻辑、`dist/` WebUI、`tools/` 自测和打包脚本、`icon.png`、`describe.json` |
+| `coo-farm/` | 扩展本体：`src/` 逻辑、`dist/` WebUI、`tools/` 自测和打包脚本、`icon.png`、`describe.json` |
 | `overlay-electron/` | Electron 桌面图层（`main.js` / `renderer.js` / `zorder.ps1`） |
 | `assets/sprites/` | 内置作物/杂草/地面/装饰/图标 PNG |
 | `scripts/` | 本地安装/停用脚本 |
@@ -127,7 +127,7 @@ Invoke-RestMethod -Method Post http://127.0.0.1:17788/api/worlds/restart
 
 - 存档 `state.json` / 自定义配置 `custom.json`：`data\home\companion\data\farm\`
 - 上传贴图：`<安装目录>\assets\sprites\cust_*.png`
-- 配置：`data\home\companion\config.json` → `worlds.farm`
+- 配置：`data\home\companion\config.json` → `worlds.coo-farm`
 
 ## 兼容性
 

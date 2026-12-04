@@ -20,15 +20,15 @@ $steps = New-Object System.Collections.Generic.List[string]
 function Step([string]$msg) { $steps.Add($msg); Write-Host ('  ' + $msg) }
 
 Write-Host ''
-Write-Host '=== 自定义农场 · 安装 ===' -ForegroundColor Cyan
+Write-Host '=== Coo 农场 · 安装 ===' -ForegroundColor Cyan
 Write-Host ('项目目录      : ' + $PetHome)
 Write-Host ('Coopanion data: ' + $CoopanionData)
 Write-Host ''
 
 # 1) 检查目录结构
 $need = @(
-    'custom-farm\src\index.js',
-    'custom-farm\src\world.js',
+    'coo-farm\src\index.js',
+    'coo-farm\src\world.js',
     'overlay-electron\main.js',
     'assets\sprites'
 )
@@ -45,25 +45,15 @@ if (-not (Test-Path -LiteralPath $extDir)) { throw ('找不到 Coopanion 的扩�
 $pkgFile = Join-Path $extDir 'package.json'
 if (-not (Test-Path -LiteralPath $pkgFile)) { throw ('找不到 ' + $pkgFile) }
 
-$pkg = Get-Content -LiteralPath $pkgFile -Raw -Encoding UTF8 | ConvertFrom-Json
-if (-not $pkg.dependencies) { $pkg | Add-Member -NotePropertyName dependencies -NotePropertyValue ([pscustomobject]@{}) }
-$EXT_NAME = 'custom-farm'
-# 旧名字：安装时顺手摘掉，避免 extensions\package.json 里留一个指向已删除目录的死链接
-$LEGACY_NAMES = @('cortico-world-farm')
+# 包名（package.json 的 name）= 宿主 extensions\package.json 里的依赖键名，也等于仓库里的包目录名。
+$EXT_NAME = 'coo-farm'
 $link = 'link:' + ($PetHome -replace '\\', '/') + '/' + $EXT_NAME
 
 $json = Get-Content -LiteralPath $pkgFile -Raw -Encoding UTF8 | ConvertFrom-Json
 if (-not $json.dependencies) { $json | Add-Member -NotePropertyName dependencies -NotePropertyValue ([pscustomobject]@{}) }
-$legacyRemoved = @()
-foreach ($old in $LEGACY_NAMES) {
-    if ($json.dependencies.PSObject.Properties[$old]) {
-        $json.dependencies.PSObject.Properties.Remove($old)
-        $legacyRemoved += $old
-    }
-}
 $current = $null
 if ($json.dependencies.PSObject.Properties[$EXT_NAME]) { $current = $json.dependencies.$EXT_NAME }
-if ($current -eq $link -and $legacyRemoved.Count -eq 0) {
+if ($current -eq $link) {
     Step ('扩展已注册：' + $link)
 } else {
     $json.dependencies | Add-Member -Force -NotePropertyName $EXT_NAME -NotePropertyValue $link
@@ -71,7 +61,6 @@ if ($current -eq $link -and $legacyRemoved.Count -eq 0) {
     $jsonText = ($json | ConvertTo-Json -Depth 8)
     [System.IO.File]::WriteAllText($pkgFile, $jsonText, (New-Object System.Text.UTF8Encoding($false)))
     Step ('扩展已注册：' + $link)
-    if ($legacyRemoved.Count -gt 0) { Step ('  已移除旧注册：' + ($legacyRemoved -join '、')) }
 }
 
 # 3) 让 pnpm 把链接装上（Coopanion 自带 pnpm；没有就跑不了，给出提示）
@@ -109,7 +98,7 @@ Write-Host ''
 Write-Host '=== 完成 ===' -ForegroundColor Green
 Write-Host '接下来：'
 Write-Host '  1. 重启 Coopanion（或者它会自己加载新扩展）'
-Write-Host '  2. 在控制台启用「自定义农场」World'
-Write-Host '  3. 需要背包时打开 Coopanion WebUI 的「自定义农场 → 背包」页'
+Write-Host '  2. 在控制台启用「Coo 农场」World'
+Write-Host '  3. 需要背包时打开 Coopanion WebUI 的「Coo 农场 → 背包」页'
 Write-Host ''
 Write-Host ('共 ' + $steps.Count + ' 步，全部完成。') -ForegroundColor DarkGray

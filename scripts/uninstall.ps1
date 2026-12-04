@@ -1,5 +1,5 @@
 ﻿<#
-  停用 / 卸载这套自定义农场插件（**不删 Pet 文件**，随时可以再 install）。
+  停用 / 卸载这套 Coo 农场插件（**不删 Pet 文件**，随时可以再 install）。
 
     .\scripts\uninstall.ps1                   停图层 + 删登录自启快捷方式
     .\scripts\uninstall.ps1 -RemoveExtension  另外从 Coopanion 的扩展清单里去掉 link（需重启 App）
@@ -16,7 +16,7 @@ $ErrorActionPreference = 'Stop'
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 
 Write-Host ''
-Write-Host '=== 自定义农场 · 停用 ===' -ForegroundColor Cyan
+Write-Host '=== Coo 农场 · 停用 ===' -ForegroundColor Cyan
 
 # 1) 停桌面图层（Electron，按 pid 文件停；不再依赖已删除的 WPF 守护脚本）
 $pidCandidates = @(
@@ -46,12 +46,12 @@ foreach ($f in @($lnk, $vbs)) {
     }
 }
 
-# 3) 可选：从扩展清单里去掉 link（新名字 + 历史名字都摘）
+# 3) 可选：从扩展清单里去掉 link
 if ($RemoveExtension) {
     $pkgFile = Join-Path $CoopanionData 'extensions\package.json'
     if (Test-Path -LiteralPath $pkgFile) {
         $pkg = Get-Content -LiteralPath $pkgFile -Raw -Encoding UTF8 | ConvertFrom-Json
-        $targets = @('custom-farm', 'cortico-world-farm')
+        $targets = @('coo-farm')
         $removed = @()
         foreach ($name in $targets) {
             if ($pkg.dependencies -and $pkg.dependencies.PSObject.Properties[$name]) {
@@ -64,9 +64,9 @@ if ($RemoveExtension) {
             # 这个文件不能带 BOM，否则 Node JSON.parse 报错，Coopanion 起不来
             [System.IO.File]::WriteAllText($pkgFile, $text, $utf8NoBom)
             Write-Host ('  已从扩展清单移除 ' + ($removed -join '、')) -ForegroundColor Green
-            Write-Host '  重启一次 Coopanion 生效（先停用「自定义农场」World）'
+            Write-Host '  重启一次 Coopanion 生效（先停用「Coo 农场」World）'
         } else {
-            Write-Host '  扩展清单里本来就没有 custom-farm'
+            Write-Host '  扩展清单里本来就没有 coo-farm'
         }
     } else {
         Write-Host ('  找不到 ' + $pkgFile)

@@ -59,11 +59,13 @@ function describeTools(decls) {
 }
 
 export const farmDefinition = {
-  id: 'farm',
-  label: '自定义农场',
+  // 世界 id 也是宿主 config.json 里 `worlds.<id>` 配置段的名字；改成 coo-farm 后由 world.js 的
+  // #migrateLegacyWorldConfig() 把老 `worlds.farm` 段搬过来（只搬配置，存档目录名仍是 data/farm）。
+  id: 'coo-farm',
+  label: 'Coo 农场',
   defaults: () => structuredClone(DEFAULTS),
   preflight: () => {
-    if (typeof structuredClone !== 'function') throw new Error('自定义农场需要 Node 22+ 的 structuredClone。');
+    if (typeof structuredClone !== 'function') throw new Error('Coo 农场需要 Node 22+ 的 structuredClone。');
   },
   create: (ctx) => new FarmWorld({
     id: ctx.id,

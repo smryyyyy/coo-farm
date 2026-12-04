@@ -134,7 +134,7 @@ async function tickSeconds(n) {
 const readState = async () => JSON.parse(await readFile(world.stateFile(), 'utf8'));
 
 // --- 1. 定义 ---------------------------------------------------------------
-check('definition.id = farm', definition.id === 'farm');
+check('definition.id = coo-farm', definition.id === 'coo-farm');
 check('18 种作物', Object.keys(CROPS).length === 18, Object.keys(CROPS).join(','));
 check('describe 有 15 个工具', definition.describe.tools.length === 15, definition.describe.tools.map((t) => t.name).join(','));
 check('describe 有 7 个事件', definition.describe.events.length === 7, definition.describe.events.map((e) => e.type).join(','));
@@ -277,6 +277,19 @@ check('番茄可多次收获（lifespan 4）', CROPS.tomato.lifespan === 4 && CR
   const statusView = overlayView(newState(clock, { ...cfg, dryPerDay: 0 }, random));
   check('图层：浇水帧与枯萎贴图来自目录', statusView.waterFx.pour.length === 2 && statusView.waterFx.pourMs === 100 && statusView.wither === null,
     JSON.stringify(statusView.waterFx));
+
+  // 缺水阈值单一真源：图层水滴只看后端给的 thirsty，阈值（DRY_BELOW）只留在 farm.js
+  {
+    const mk = (id, moisture, dead = false) => ({
+      id, crop: 'potato', x: 0.5, level: 0, growth: 0, moisture, harvests: 0,
+      drySince: null, dryNotified: false, dead, ripeNotified: false,
+    });
+    const st = newState(clock, { ...cfg, dryPerDay: 0 }, random);
+    st.plots = [mk(1, 1), mk(2, 0.2), mk(3, 0.1), mk(4, 0.1, true)];
+    const got = overlayView(st).plots.map((p) => p.thirsty);
+    check('图层：thirsty 只在跌破缺水线时为真', JSON.stringify(got) === '[false,false,true,false]',
+      'moisture=[1,0.2,0.1,0.1(枯)] → ' + JSON.stringify(got));
+  }
   cat.resetFx();
   check('目录：恢复默认特效', cat.status.fx.pour.length === 4 && cat.status.fx.burst.length === 6, cat.status.fx.pour.length + '+' + cat.status.fx.burst.length);
 
@@ -807,6 +820,42 @@ await world3.tools().find((t) => t.name === 'cfarm_stand').handler({ at: w3x });
 const broken = await world3.tools().find((t) => t.name === 'cfarm_water').handler({});
 check('存档写不进去时工具报失败', broken.failed === true && broken.text.includes('存档没写下去'), broken.text);
 await world3.stop();
+
+// --- 12b. 老 world id 的配置要迁到新 id（coo-farm），否则用户设置全退回默认 ----
+{
+  const migDir = join(dataDir, 'migrate-id');
+  const migBot = join(migDir, 'deployment');
+  const migData = join(migDir, 'data');
+  await mkdir(migBot, { recursive: true });
+  await mkdir(join(migData, 'farm'), { recursive: true });
+  await writeFile(join(migBot, 'config.json'), JSON.stringify({
+    worlds: { farm: { farmScale: 1.5, startWeeds: 7, enabled: true, legacyOnly: 'x' } },
+  }), 'utf8');
+  const patches = [];
+  const migWorld = new FarmWorld({
+    id: 'coo-farm', cfg: {}, dataDir: migData, botDir: migBot, packageDir,
+    now, random, timers, manageLayers: false,
+    persist: (patch) => { patches.push(patch); },
+  });
+  await migWorld.start(host);
+  const merged = Object.assign({}, ...patches);
+  check('老 worlds.farm 配置迁到 coo-farm', merged.farmScale === 1.5 && merged.startWeeds === 7, JSON.stringify(merged));
+  check('迁移不带走 enabled 和未知键', !('enabled' in merged) && !('legacyOnly' in merged), Object.keys(merged).join(','));
+  check('迁移写了只跑一次的标记', existsSync(join(migData, 'farm', '.id-migrated-from-farm')));
+  await migWorld.stop();
+
+  // 第二次启动：有标记就不再迁 —— 否则用户把某项改回默认值，会被老段的值又覆盖回去
+  const patches2 = [];
+  const again = new FarmWorld({
+    id: 'coo-farm', cfg: {}, dataDir: migData, botDir: migBot, packageDir,
+    now, random, timers, manageLayers: false,
+    persist: (patch) => { patches2.push(patch); },
+  });
+  await again.start(host);
+  const merged2 = Object.assign({}, ...patches2);
+  check('有标记后不再重复迁移', !('farmScale' in merged2), Object.keys(merged2).join(','));
+  await again.stop();
+}
 
 // --- 13. v2 老存档迁移 -----------------------------------------------------
 const legacyDir = join(dataDir, 'legacy');

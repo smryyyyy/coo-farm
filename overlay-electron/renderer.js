@@ -14,6 +14,9 @@ const canvas = document.getElementById('scene');
 const ctx = canvas.getContext('2d');
 const images = new Map();
 const Z = 2;
+// 作物头顶水滴的帧数：素材 water_drip1~4_*.png 每个 stage 各 21 帧（80ms 一帧 = 1.68 秒一轮）。
+// 4 个 stage 按作物高度选，帧数必须与素材实际帧数一致，否则帧号指到不存在的图上会直接不绘制。
+const DRIP_FRAMES = 21;
 
 let state = null;
 let lastMtime = 0;
@@ -81,6 +84,24 @@ function cropInfo(p) {
   const img = image(p.sprite || ((p.prefix || '') + '_' + (p.frame ?? p.level ?? 0)));
   const s = Z * (Number(state?.farm?.cropScale) || 1) * (p.dead ? (Number(state?.witherScale) || 1) : 1);
   return { img, w: ready(img) ? img.naturalWidth * s : 0, h: ready(img) ? img.naturalHeight * s : 0 };
+}
+
+/**
+ * 作物头顶的水滴提示：**只给缺水的作物**显示。
+ *
+ * 判定口径由后端说了算：`state.json` 里每个 plot 带一个 `thirsty` 布尔（farm.js 的 DRY_BELOW），
+ * 这里**不做任何水分比较**。这样图层和「缺水」事件永远是同一个口径，不会一个挂水滴一个说没缺水。
+ *
+ * 老 state.json 里没有 thirsty 字段 → 判 false（宁可少显示，也不满地滴水）；
+ * 下一个 tick（5 秒）后端重写 state.json 就带上了。
+ *
+ * 历史：原来条件写反了（`if (p.dead || Number(p.water) < 0.9) continue;` 跳过的是**缺水**的，
+ * 于是水浇足的作物反而一直挂着循环下落的水滴），看着像一直在下小雨点；
+ * 后来改成 `water < 0.9`，但 0.9 和后端的 0.15 差 6 倍（新播种 0.55 立刻挂水滴），仍对不上。
+ */
+function dripVisible(plot) {
+  if (!plot || plot.dead) return false;
+  return plot.thirsty === true;
 }
 
 function spawnParticles(x, y, count, spread) {
@@ -275,11 +296,11 @@ function draw(now) {
   }
 
   if (showBg) for (const p of state.plots || []) {
-    if (p.dead || Number(p.water) < 0.9) continue;
+    if (!dripVisible(p)) continue;
     const ci = cropInfo(p);
     if (!ci.h) continue;
     const stage = ci.h >= 28 * Z ? 4 : ci.h >= 20 * Z ? 3 : ci.h >= 12 * Z ? 2 : 1;
-    const frame = String(Math.floor(now / 80) % 21).padStart(2, '0');
+    const frame = String(Math.floor(now / 80) % DRIP_FRAMES).padStart(2, '0');
     const drip = image('water_drip' + stage + '_' + frame);
     if (!ready(drip)) continue;
     const dw = drip.naturalWidth * Z * (Number(state?.waterFx?.scale) || 0.6);

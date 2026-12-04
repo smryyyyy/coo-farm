@@ -15,14 +15,14 @@
     "coopanion",
     "farm",
     "种田",
-    "自定义农场",
+    "Coo 农场",
     "customizable"
   ],
   "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/smryyyyy/coo-farm.git",
-    "directory": "custom-farm"
+    "directory": "coo-farm"
   },
   "homepage": "https://github.com/smryyyyy/coo-farm#readme",
   "bugs": {
@@ -56,10 +56,10 @@
   "cortico": {
     "kind": "world",
     "api": 6,
-    "displayName": "coo农场",
+    "displayName": "Coo 农场",
     "locales": {
       "zh": {
-        "displayName": "coo农场",
+        "displayName": "Coo 农场",
         "description": "给你的桌宠自定义一个农场，让它开心地生活。田地、作物、动物、天气、状态、道具和贴图都可以自由调整。"
       },
       "en": {

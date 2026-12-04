@@ -136,8 +136,19 @@ Invoke-RestMethod -Method Post http://127.0.0.1:17788/api/worlds/restart
 - Electron 是运行时依赖（`electron@^44.4.4`，与桌宠同版本）：安装时按平台下载一次（各平台约 100MB）；宿主若提供托管 runtime（逐级上溯找 `runtimes/electron`）则命中就不额外下载 —— **macOS 上目前宿主没有提供，一律走下载**。
 - Windows 10/11 已实机测试；macOS 代码完成、待实机验证（floating 层级顺序 / status 是否压菜单栏 / 手动装后 World 加载）。
 
-## 许可
+---
 
-代码 MIT（见 `LICENSE`）。美术素材各有自己的许可，**不随代码 MIT 授权**；来源和限制见 `ASSETS.md、THIRD_PARTY_LICENSES.md`。
+## 许可证
 
-变更记录见 [`CHANGELOG.md`](CHANGELOG.md)。
+MIT License
+
+---
+
+## 致谢
+
+本项目基于 [Coopanion_Custom_Farm]([https://github.com/LilyCooperative/Coopanion_Custom_Farm))修改而来，感谢原作者的出色设计。
+
+---
+
+*本软件由 AI 辅助编写。*
+
